@@ -237,11 +237,22 @@ const GENRES=['아동문학','청소년문학'];
 const COUNTRIES=['국내문학','해외문학'];
 const TOPICS=['일상','판타지·모험','추리·미스터리','역사','스포츠','로맨스','사회','동물','SF'];
 
-/* ===== 책 정보 저장소 (localStorage) ===== */
+/* ===== 책 정보 저장소 (Firestore + local cache) ===== */
 const KEY='bookpath_books';
 let books=JSON.parse(localStorage.getItem(KEY)||'[]');
 const saveAll=()=>localStorage.setItem(KEY,JSON.stringify(books));
 let editingId=null;
+
+// Firestore에서 처음 데이터를 받은 뒤 목록을 교체하는 함수
+window.replaceBooksFromFirestore = function(items){
+  books = items;
+  saveAll();
+  const current = document.querySelector('.view.show')?.id;
+  if(current === 'home') renderHome();
+  if(current === 'search') renderSearch();
+  if(current === 'collect' && lastCollect) refreshCollect();
+  if(current === 'detail' && editingId) openBook(editingId);
+};
 
 /* ===== PDF 저장소 (IndexedDB: 큰 파일도 브라우저에 보관) ===== */
 function db(){return new Promise((res,rej)=>{const r=indexedDB.open('bookpathDB',1);
@@ -299,7 +310,8 @@ function card(b){
 const fill=(el,list,msg)=>$(el).innerHTML=list.length?list.map(card).join(''):`<div class="empty">${msg}</div>`;
 
 /* 읽음 표시 바꾸기 */
-function toggleRead(id){const b=find(id);b.read=!b.read;saveAll();
+async function toggleRead(id){const b=find(id);if(!b)return;b.read=!b.read;saveAll();
+  try{await window.cloudSaveBook(b);}catch(e){console.error(e);alert('읽음 상태를 클라우드에 저장하지 못했어요.');}
   const cur=document.querySelector('.view.show').id;
   if(cur==='detail')openBook(id);else if(cur==='collect')$('collectGrid').querySelectorAll('.dot').length&&refreshCollect();else go(cur);}
 
@@ -427,10 +439,13 @@ async function saveBook(e){
   const file=$('f_pdf').files[0];
   if(file){await putPdf(b.id,file); b.hasPdf=true;}
   if(old)books[books.indexOf(old)]=b; else books.unshift(b);
-  saveAll(); alert(old?'저장되었습니다.':'책이 추가되었습니다.'); openBook(b.id);
+  saveAll();
+  try{await window.cloudSaveBook(b);}catch(err){console.error(err);alert('Firestore 저장에 실패했어요. 인터넷 연결과 보안 규칙을 확인해 주세요.');return;}
+  alert(old?'저장되었습니다.':'책이 추가되었습니다.'); openBook(b.id);
 }
 async function removeBook(id){
   if(!confirm('이 책을 삭제할까요?'))return;
+  try{await window.cloudDeleteBook(id);}catch(err){console.error(err);alert('Firestore에서 삭제하지 못했어요.');return;}
   books=books.filter(b=>b.id!==id); saveAll(); await delPdf(id); go('home');
 }
 
@@ -494,9 +509,10 @@ function previewBulk(){
 }
 
 /* 실제로 저장하기 */
-function addBulk(){
+async function addBulk(){
   const news=bulkRows.filter(b=>!isDup(b));
   if(!news.length)return alert('새로 추가할 책이 없어요.');
+  try{await window.cloudSaveManyBooks(news);}catch(err){console.error(err);alert('일괄 저장에 실패했어요. Firestore 보안 규칙과 연결 상태를 확인해 주세요.');return;}
   books=[...news,...books]; saveAll();
   alert(`${news.length}권이 추가되었습니다.`);
   $('bulkText').value=''; $('bulkPreview').innerHTML=''; bulkRows=[];
@@ -525,5 +541,80 @@ function downloadTemplate(){
 /* ===== 시작 ===== */
 buildFilters(); buildFormOpts(); go('home');
 </script>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+  import {
+    getFirestore, collection, getDocs, doc, setDoc, deleteDoc, writeBatch,
+    onSnapshot
+  } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
+
+  // Firebase 콘솔 > 프로젝트 설정 > 내 앱에서 복사한 값으로 바꿔 주세요.
+  const firebaseConfig = {
+    apiKey: "AIzaSyCSlWrq2Rvtuvg67xeY0gjmyK4rbB4787U",
+    authDomain: "book-archive-9ceb0.firebaseapp.com",
+    projectId: "book-archive-9ceb0",
+    storageBucket: "book-archive-9ceb0.firebasestorage.app",
+    messagingSenderId: "648591727576",
+    appId: "1:648591727576:web:a2a098d7a8d9db2d52f0ad"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getFirestore(app);
+  const booksRef = collection(db, "books");
+
+  // 책 1권 등록 또는 수정
+  window.cloudSaveBook = async (book) => {
+    const { id, ...data } = book;
+    await setDoc(doc(db, "books", String(id)), data);
+  };
+
+  // 여러 권 일괄 등록 (Firestore 배치 한도 500건 이하로 나눔)
+  window.cloudSaveManyBooks = async (items) => {
+    for (let start = 0; start < items.length; start += 450) {
+      const batch = writeBatch(db);
+      items.slice(start, start + 450).forEach(book => {
+        const { id, ...data } = book;
+        batch.set(doc(db, "books", String(id)), data);
+      });
+      await batch.commit();
+    }
+  };
+
+  // 책 삭제
+  window.cloudDeleteBook = async (id) => {
+    await deleteDoc(doc(db, "books", String(id)));
+  };
+
+  // 최초 로드: Firestore가 비어 있고 브라우저에 기존 책이 있으면 한 번 이전
+  async function initializeBooks() {
+    const snapshot = await getDocs(booksRef);
+    if (snapshot.empty) {
+      const oldBooks = JSON.parse(localStorage.getItem("bookpath_books") || "[]");
+      if (oldBooks.length) {
+        await window.cloudSaveManyBooks(oldBooks);
+      }
+    }
+  }
+
+  try {
+    await initializeBooks();
+
+    // 실시간 구독: 다른 브라우저 또는 Firestore 콘솔에서 바꾼 내용도 반영
+    onSnapshot(booksRef, (snapshot) => {
+      const items = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      if (typeof window.replaceBooksFromFirestore === "function") {
+        window.replaceBooksFromFirestore(items);
+      }
+      console.log("Firestore 동기화 완료:", items.length, "권");
+    }, (error) => {
+      console.error("Firestore 실시간 동기화 오류:", error);
+    });
+  } catch (error) {
+    console.error("Firebase 초기 연결 실패:", error);
+    alert("Firebase 연결에 실패했습니다. firebaseConfig와 Firestore 보안 규칙을 확인해 주세요.");
+  }
+</script>
+
 </body>
 </html>
