@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>책 후보 표지 목록</title>
+  <style>
+    /* 전체 페이지 기본 스타일 */
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: "Pretendard", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background-color: #f4f6fb;
+      color: #222;
+    }
+
+    header {
+      background: linear-gradient(135deg, #4e6bff, #7a9cff);
+      color: white;
+      padding: 16px 24px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.15);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 20px;
+    }
+
+    header p {
+      margin: 4px 0 0;
+      font-size: 13px;
+      opacity: 0.9;
+    }
+
+    main {
+      max-width: 1100px;
+      margin: 16px auto 32px;
+      padding: 0 16px;
+    }
+
+    /* 입력 폼 영역 */
+    .form-card {
+      background: #ffffff;
+      border-radius: 10px;
+      padding: 16px;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+      margin-bottom: 16px;
+    }
+
+    .form-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    label {
+      font-size: 13px;
+      color: #555;
+      display: block;
+      margin-bottom: 4px;
+    }
+
+    input[type="text"], textarea, select {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid #d0d5dd;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+      background-color: #f9fafb;
+    }
+
+    input[type="text"]:focus,
+    textarea:focus,
+    select:focus {
+      border-color: #4e6bff;
+      box-shadow: 0 0 0 1px rgba(78, 107, 255, 0.2);
+      background-color: #ffffff;
+    }
+
+    textarea {
+      resize: vertical;
+      min-height: 40px;
+    }
+
+    .small {
+      font-size: 12px;
+      color: #777;
+    }
+
+    .btn {
+      border: none;
+      border-radius: 6px;
+      padding: 8px 14px;
+      font-size: 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+
+    .btn-primary {
+      background-color: #4e6bff;
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background-color: #3c55d9;
+    }
+
+    .btn-danger {
+      background-color: #f97373;
+      color: #ffffff;
+    }
+
+    .btn-danger:hover {
+      background-color: #e25a5a;
+    }
+
+    .btn-outline {
+      background-color: #ffffff;
+      color: #4e6bff;
+      border: 1px solid #c7d2fe;
+    }
+
+    .btn-outline:hover {
+      background-color: #eef2ff;
+    }
+
+    /* 필터 & 요약 영역 */
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+
+    .summary {
+      font-size: 13px;
+      color: #555;
+    }
+
+    /* 책 카드 그리드 */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+      gap: 12px;
+    }
+
+    .card {
+      background: #ffffff;
+      border-radius: 10px;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      cursor: pointer;
+      border: 2px solid transparent;
+      transition: transform 0.12s, box-shadow 0.12s, border-color 0.12s;
+    }
+
+    .card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
+    }
+
+    .card.selected {
+      border-color: #4e6bff;
+      box-shadow: 0 0 0 2px rgba(78, 107, 255, 0.35);
+    }
+
+    .card img {
+      width: 100%;
+      height: 190px;
+      object-fit: cover;
+      background-color: #e5e7eb;
+    }
+
+    .card-body {
+      padding: 8px 10px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .card-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: #111827;
+      line-height: 1.3;
+    }
+
+    .card-author {
+      font-size: 11px;
+      color: #4b5563;
+    }
+
+    .card-grade {
+      font-size: 11px;
+      color: #6b7280;
+    }
+
+    .card-note {
+      font-size: 11px;
+      color: #6b7280;
+      max-height: 3.2em;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .delete-btn {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      z-index: 2;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      background: #eef2ff;
+      color: #4338ca;
+      margin-left: 4px;
+    }
+
+    .tag {
+      display: inline-block;
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background-color: #ecfeff;
+      color: #0369a1;
+      margin-right: 4px;
+      margin-top: 2px;
+    }
+
+    /* 반응형 */
+    @media (max-width: 600px) {
+      header {
+        padding: 12px 16px;
+      }
+      header h1 {
+        font-size: 17px;
+      }
+      .form-card {
+        padding: 12px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- 상단 헤더 -->
+  <header>
+    <h1>책 후보 표지 목록</h1>
+    <p>머릿속에 있는 책들을 한 번에 보면서 고를 수 있도록, 표지 카드로 정리하는 페이지입니다.</p>
+  </header>
+
+  <main>
+    <!-- 책 추가 폼 -->
+    <section class="form-card">
+      <div class="form-row">
+        <div style="flex: 2 1 200px;">
+          <label>책 제목</label>
+          <input type="text" id="titleInput" placeholder="예: 아무것도 아닌 지금은 없다" />
+        </div>
+        <div style="flex: 1.5 1 180px;">
+          <label>작가</label>
+          <input type="text" id="authorInput" placeholder="예: 아무개" />
+        </div>
+        <div style="flex: 1.2 1 160px;">
+          <label>카테고리</label>
+          <select id="gradeInput">
+            <option value="청소년">청소년</option>
+            <option value="동화(일상)">동화(일상)</option>
+            <option value="동화(판타지·모험)" selected>동화(판타지·모험)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div style="flex: 2 1 260px;">
+          <label>표지 이미지 주소(URL)</label>
+          <input type="text" id="imageInput" placeholder="예: https://...jpg (인터넷 이미지 주소)" />
+          <div class="small">
+            * 포털/서점 사이트에서 책을 검색한 뒤, 표지 이미지를 마우스 오른쪽 버튼 → 이미지 주소 복사 후 붙여넣으면 됩니다.
+          </div>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div style="flex: 1 1 260px;">
+          <label>메모(선택)</label>
+          <textarea id="noteInput" placeholder="예: 우정·갈등, 그림책 / 담임과 연계하기 좋음"></textarea>
+        </div>
+      </div>
+
+      <div class="form-row" style="justify-content: space-between; align-items: center;">
+        <div class="small">
+          카드 클릭 → 선택/해제 (후보 압축할 때 표시용입니다)
+        </div>
+        <div>
+          <button class="btn btn-outline" id="clearAllBtn">전체 삭제</button>
+          <button class="btn btn-primary" id="addBtn">책 추가하기</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 필터 & 요약 -->
+    <section class="toolbar">
+      <div style="flex: 1 1 auto;">
+        <span class="summary">
+          전체 <span id="totalCount">0</span>권 중,
+          선택 표시된 책 <span id="selectedCount">0</span>권
+        </span>
+      </div>
+      <div style="display:flex; gap:6px;">
+        <!-- 카테고리 필터 -->
+        <select id="filterGrade">
+          <option value="all">전체 카테고리</option>
+          <option value="청소년">청소년</option>
+          <option value="동화(일상)">동화(일상)</option>
+          <option value="동화(판타지·모험)">동화(판타지·모험)</option>
+        </select>
+        <!-- 작가 필터 -->
+        <select id="filterAuthor">
+          <option value="all">전체 작가</option>
+        </select>
+      </div>
+    </section>
+
+    <!-- 책 카드 그리드 -->
+    <section class="grid" id="bookGrid">
+      <!-- 자바스크립트로 카드가 생성됩니다 -->
+    </section>
+  </main>
+
+  <script>
+    // ====== 책 후보 관리 스크립트 ======
+
+    // 입력 요소
+    const titleInput = document.getElementById("titleInput");
+    const authorInput = document.getElementById("authorInput");
+    const gradeInput = document.getElementById("gradeInput"); // 여기서는 '카테고리' 용도
+    const imageInput = document.getElementById("imageInput");
+    const noteInput = document.getElementById("noteInput");
+
+    // 버튼 & 표시 영역
+    const addBtn = document.getElementById("addBtn");
+    const clearAllBtn = document.getElementById("clearAllBtn");
+    const bookGrid = document.getElementById("bookGrid");
+    const filterGrade = document.getElementById("filterGrade");   // 카테고리 필터
+    const filterAuthor = document.getElementById("filterAuthor"); // 작가 필터
+    const totalCountSpan = document.getElementById("totalCount");
+    const selectedCountSpan = document.getElementById("selectedCount");
+
+    // 로컬스토리지 키 (버전 구분을 위해 v3로)
+    const STORAGE_KEY = "book_candidates_v3_category";
+
+    // 현재 책 목록
+    let books = [];
+
+    // 1. 저장된 목록 불러오기
+    function loadBooks() {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      if (stored) {
+        try {
+          books = JSON.parse(stored);
+        } catch (e) {
+          books = [];
+        }
+      } else {
+        // 처음 사용할 때 예시
+        books = [
+          {
+            id: Date.now() - 2,
+            title: "예시) 청소년 소설 A",
+            author: "작가 A",
+            grade: "청소년",
+            imageUrl: "https://via.placeholder.com/300x430?text=%EC%B2%AD%EC%86%8C%EB%85%84+A",
+            note: "학교생활, 관계 중심",
+            selected: false
+          },
+          {
+            id: Date.now() - 1,
+            title: "예시) 동화(일상) B",
+            author: "작가 B",
+            grade: "동화(일상)",
+            imageUrl: "https://via.placeholder.com/300x430?text=%EB%8F%99%ED%99%94+%EC%9D%BC%EC%83%81+B",
+            note: "일상 속 작은 성장",
+            selected: true
+          }
+        ];
+      }
+      render();
+    }
+
+    // 2. 저장
+    function saveBooks() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(books));
+    }
+
+    // 3. 작가 필터 옵션 갱신
+    function updateAuthorFilterOptions() {
+      const authors = books
+        .map(b => b.author && b.author.trim())
+        .filter(a => a);
+
+      const uniqueAuthors = Array.from(new Set(authors)).sort();
+
+      filterAuthor.innerHTML = "";
+      const allOption = document.createElement("option");
+      allOption.value = "all";
+      allOption.textContent = "전체 작가";
+      filterAuthor.appendChild(allOption);
+
+      uniqueAuthors.forEach(author => {
+        const opt = document.createElement("option");
+        opt.value = author;
+        opt.textContent = author;
+        filterAuthor.appendChild(opt);
+      });
+    }
+
+    // 4. 화면 렌더링
+    function render() {
+      const gradeFilter = filterGrade.value;
+      const authorFilter = filterAuthor.value;
+
+      const filtered = books.filter(book => {
+        let ok = true;
+        if (gradeFilter !== "all" && book.grade !== gradeFilter) ok = false;
+        if (authorFilter !== "all" && (book.author || "").trim() !== authorFilter) ok = false;
+        return ok;
+      });
+
+      bookGrid.innerHTML = "";
+
+      filtered.forEach(book => {
+        const card = document.createElement("article");
+        card.className = "card" + (book.selected ? " selected" : "");
+        card.dataset.id = book.id;
+
+        card.addEventListener("click", (e) => {
+          if (e.target.closest(".delete-btn")) return;
+          toggleSelect(book.id);
+        });
+
+        const img = document.createElement("img");
+        img.src = book.imageUrl || "https://via.placeholder.com/300x430?text=No+Image";
+        img.alt = book.title;
+
+        const deleteBtn = document.createElement("button");
+        deleteBtn.className = "btn btn-danger delete-btn";
+        deleteBtn.textContent = "삭제";
+        deleteBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          deleteBook(book.id);
+        });
+
+        const body = document.createElement("div");
+        body.className = "card-body";
+
+        const titleEl = document.createElement("div");
+        titleEl.className = "card-title";
+        titleEl.textContent = book.title;
+
+        const metaEl = document.createElement("div");
+        const authorEl = document.createElement("span");
+        authorEl.className = "card-author";
+        authorEl.textContent = book.author ? `${book.author}` : "작가 정보 없음";
+
+        const gradeEl = document.createElement("span");
+        gradeEl.className = "card-grade";
+        gradeEl.textContent = ` · ${book.grade}`;
+
+        const badge = document.createElement("span");
+        badge.className = "badge";
+        badge.textContent = book.selected ? "후보 선택" : "클릭하여 표시";
+
+        metaEl.appendChild(authorEl);
+        metaEl.appendChild(gradeEl);
+        metaEl.appendChild(badge);
+
+        const noteEl = document.createElement("div");
+        noteEl.className = "card-note";
+        noteEl.textContent = book.note || "";
+
+        body.appendChild(titleEl);
+        body.appendChild(metaEl);
+
+        if (book.note) {
+          const tag = document.createElement("span");
+          tag.className = "tag";
+          tag.textContent = "교사 메모";
+          body.appendChild(tag);
+        }
+        body.appendChild(noteEl);
+
+        card.appendChild(img);
+        card.appendChild(deleteBtn);
+        card.appendChild(body);
+
+        bookGrid.appendChild(card);
+      });
+
+      totalCountSpan.textContent = books.length;
+      selectedCountSpan.textContent = books.filter(b => b.selected).length;
+
+      updateAuthorFilterOptions();
+    }
+
+    // 5. 책 추가
+    function addBook() {
+      const title = titleInput.value.trim();
+      const author = authorInput.value.trim();
+      const grade = gradeInput.value; // 카테고리
+      const imageUrl = imageInput.value.trim();
+      const note = noteInput.value.trim();
+
+      if (!title) {
+        alert("책 제목을 먼저 입력해 주세요.");
+        return;
+      }
+
+      const newBook = {
+        id: Date.now(),
+        title,
+        author,
+        grade,
+        imageUrl,
+        note,
+        selected: false
+      };
+
+      books.unshift(newBook);
+      saveBooks();
+      render();
+
+      titleInput.value = "";
+      authorInput.value = "";
+      imageInput.value = "";
+      noteInput.value = "";
+    }
+
+    // 6. 책 삭제
+    function deleteBook(id) {
+      if (!confirm("이 책을 목록에서 삭제할까요?")) return;
+      books = books.filter(book => book.id !== id);
+      saveBooks();
+      render();
+    }
+
+    // 7. 선택 토글
+    function toggleSelect(id) {
+      books = books.map(book =>
+        book.id === id ? { ...book, selected: !book.selected } : book
+      );
+      saveBooks();
+      render();
+    }
+
+    // 8. 전체 삭제
+    function clearAll() {
+      if (!confirm("목록을 전부 지울까요? (되돌릴 수 없습니다)")) return;
+      books = [];
+      saveBooks();
+      render();
+    }
+
+    // 9. 이벤트 연결
+    addBtn.addEventListener("click", addBook);
+    clearAllBtn.addEventListener("click", clearAll);
+    filterGrade.addEventListener("change", render);
+    filterAuthor.addEventListener("change", render);
+
+    titleInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        addBook();
+      }
+    });
+
+    // 10. 초기 로드
+    loadBooks();
+  </script>
+</body>
+</html>
