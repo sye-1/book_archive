@@ -264,7 +264,7 @@ function makeCacheKey_(mode, query) {
     })
     .join('')
     .slice(0, 40);
-  return 'bs_v3_' + hex;
+  return 'bs_v4_' + hex;
 }
 
 /* ===== 외부 API 병렬 호출 (UrlFetchApp.fetchAll) ===== */
@@ -511,13 +511,8 @@ function mergeRecords_(nl, y24) {
   var publisher = (nl && nl.publisher) || (y24 && y24.publisher) || '';
   var isbn = (nl && (nl.isbn13 || nl.isbn)) || (y24 && (y24.isbn13 || y24.isbn)) || '';
   var desc = (y24 && y24.desc) || (nl && nl.desc) || '';
-  var analysisParts = [];
-  if (y24 && y24.analysisText) analysisParts.push(y24.analysisText);
-  else if (desc) analysisParts.push(desc);
-  if (nl && nl.desc && (!y24 || !y24.analysisText || y24.analysisText.indexOf(nl.desc) === -1)) {
-    analysisParts.push(nl.desc);
-  }
-  var analysisText = analysisParts.join(' ');
+  var yes24Text = cleanText_((y24 && y24.analysisText) || (y24 && y24.desc) || '');
+  var nlDesc = cleanText_((nl && nl.desc) || '');
   var cover = (y24 && y24.cover) || (nl && nl.cover) || '';
   var storeUrl = (y24 && y24.storeUrl) || '';
   // 실제 미리보기 URL이 제공되지 않으면 빈 값 유지 (storeUrl을 복사하지 않음)
@@ -531,7 +526,9 @@ function mergeRecords_(nl, y24) {
     title: title,
     author: author,
     publisher: publisher,
-    desc: analysisText,
+    desc: desc,
+    yes24Text: yes24Text,
+    nlDesc: nlDesc,
   });
 
   var sources = [];
@@ -604,7 +601,15 @@ function mergeResults_(nlList, y24List) {
 function classifyTaxonomy_(info) {
   var subjectText = cleanText_(info.subject);
   var combinedSubject = subjectText + ' ' + cleanText_(info.goodsSortNm);
-  var descText = cleanText_(info.desc);
+  var primaryText = cleanText_(info.yes24Text || info.desc || '');
+  var fallbackText = cleanText_(info.nlDesc || '');
+  var descText = primaryText;
+  // YES24 텍스트가 없거나 부족한 경우(120자 미만) 국립중앙도서관 책 소개를 보완 자료로 활용
+  if (fallbackText && (!primaryText || primaryText.length < 120)) {
+    if (!primaryText || primaryText.indexOf(fallbackText) === -1) {
+      descText = [primaryText, fallbackText].filter(Boolean).join(' ');
+    }
+  }
   var titleText = cleanText_(info.title);
   var combinedAll = combinedSubject + ' ' + titleText + ' ' + descText;
   var addCode = cleanText_(info.eaAddCode).replace(/\D/g, '');
@@ -673,12 +678,15 @@ function classifyTaxonomy_(info) {
 }
 
 function extractContentKeywords_(info) {
+  var MAX_KEYWORDS = 7;
+  var MAX_SUBJECT_KEYWORDS = 2;
   var excluded = {};
   var topicNorms = [];
 
   // 선택된 주제 분류 및 그 하위 단어(예: 판타지·모험 -> 판타지, 모험)를 키워드에서 제외
-  for (var t = 0; t < info.topics.length; t++) {
-    var tp = info.topics[t];
+  var topicsList = Array.isArray(info.topics) ? info.topics : [];
+  for (var t = 0; t < topicsList.length; t++) {
+    var tp = topicsList[t];
     var parts = tp.split(/[·/\s]+/).concat([tp]);
     for (var p = 0; p < parts.length; p++) {
       var normPart = normalizeKeyText_(parts[p]);
@@ -689,29 +697,43 @@ function extractContentKeywords_(info) {
     }
   }
 
-  // 출판사 소개 상투어/메타 단어 및 기존 대분류어 제외
+  // 문학 구분·홍보 상투어·메타 단어 제외 (우정·가족·성장·친구·부모 등 핵심 내용 단어는 허용)
   var stopList = [
-    '국내도서', '해외도서', '외국도서', '도서', '문학', '총류', '기타', '일반', '아동', '청소년', '어린이',
-    '소설', '장편소설', '단편소설', '동화', '에세이', '책', '작품', '이야기', '작가', '저자', '독자', '출판사',
-    '출간', '발간', '번역', '옮긴이', '엮은이', '그림', '글', '수록', '개정판', '특별판', '완결', '시리즈',
-    '베스트셀러', '화제작', '추천', '선정', '수상', '수상작', '화제', '인기', '최고', '최초', '세계적',
-    '대한민국', '한국', '우리', '사람', '사람들', '자신', '그들', '그녀', '그것', '이것', '저것', '모두',
-    '모든', '많은', '어떤', '그런', '이런', '그리고', '하지만', '그러나', '또한', '때문', '위해', '통해',
-    '함께', '가장', '대한', '관한', '에서', '으로', '로서', '로써', '있는', '없는', '되는', '하는', '했던',
-    '된다', '한다', '있다', '없다', '같은', '다른', '다시', '계속', '너무', '정말', '매우', '아주',
+    '국내도서', '해외도서', '외국도서', '도서', '문학', '총류', '기타', '일반',
+    '아동', '청소년', '아동문학', '청소년문학', '어린이', '유아', '초등', '중학생', '고등학생',
+    '국내문학', '해외문학', '한국문학', '한국소설', '한국시', '한국동화', '외국문학', '영미문학', '일본문학',
+    '소설', '장편소설', '단편소설', '중편소설', '동화', '그림책', '에세이', '시집', '산문', '산문집',
+    '장편', '단편', '중편', '책', '작품', '이야기', '작가', '저자', '독자', '출판사', '출판',
+    '출간', '발간', '번역', '번역본', '완역', '원서', '초판', '신간', '옮긴이', '엮은이', '그림', '글',
+    '수록', '수록작', '개정판', '특별판', '한정판', '특별한정판', '기념판', '증보판', '완결', '완결판',
+    '양장', '양장본', '반양장', '문고', '문고판', '전자책', '오디오북', '시리즈', '전집', '합본', '세트',
+    '베스트셀러', '화제작', '기대작', '대표작', '처녀작', '데뷔작', '등단작', '등단', '선정작', '추천',
+    '추천사', '선정', '수상', '수상작', '후보', '화제', '인기', '최고', '최초', '최다', '최장', '독점',
+    '세계적', '전세계', '인터내셔널', '부커상', '문학상', '신인상', '노벨문학상', '평론가', '에디터',
+    '편집자', '서평', '찬사', '호평', '울림', '감동', '재미', '매력', '필독', '필독서', '교과서',
+    '연재', '예약', '증정', '굿즈', '판매', '누적', '돌파', '표지', '본문', '목차', '머리말', '해설', '부록',
+    '대한민국', '한국', '우리', '사람', '사람들', '자신', '그들', '그녀', '그것', '이것', '저것', '누구나',
+    '모두', '모든', '많은', '어떤', '그런', '이런', '서로', '그리고', '하지만', '그러나', '또한', '그래서',
+    '때문', '위해', '통해', '대한', '관한', '인한', '따라', '함께', '가장', '에서', '으로', '로서', '로써',
+    '있는', '없는', '되는', '하는', '했던', '된다', '한다', '있다', '없다', '같은', '다른', '다시', '계속',
+    '너무', '정말', '매우', '아주', '점점', '항상', '언제나', '자주', '결국', '마침내', '비롯해', '특히',
     '이번', '당시', '그날', '이후', '이전', '사이', '가운데', '하나', '둘', '가지', '부분', '모습', '마음',
     '생각', '세상', '세계', '시간', '순간', '오늘', '내일', '어제', '지금', '여기', '거기', '어디', '누구',
     '무엇', '어떻게', '왜', '것이', '것을', '것은', '것이다', '수', '등', '및', '중', '내', '외', '간',
     '속', '속에', '속에서', '앞', '앞에', '앞에서', '뒤', '동안', '정도', '관련', '대해', '통한', '위한',
     '살아남', '남은', '만난', '펼쳐', '담은', '담겨', '보여', '전하는', '그린', '쓴', '읽는', '만드는',
-    '친구', '친구가', '친구들', '우정', '가족', '부모', '성장', '용기', '비밀', '진실', '상처', '기억', '증언',
+    '주인공', '인물', '소재', '배경', '전개', '결말', '문체', '문장', '페이지', '분량', '내용', '구성',
+    '형식', '과정', '결과', '이유', '방식', '경우', '사실', '자체', '존재', '상태', '상황', '느낌', '감정',
+    '태도', '역할', '의미', '가치', '중요', '필요', '가능', '시작', '끝', '마지막', '처음', '하루', '며칠',
+    '올해', '지난해', '내년', '요즘', '시절', '세월', '나이', '이름', '목소리', '표정', '눈빛', '시선',
+    '손길', '발걸음', '마음속', '가슴', '시대',
   ];
   for (var s = 0; s < stopList.length; s++) {
     excluded[normalizeKeyText_(stopList[s])] = true;
   }
 
-  // 작가명·출판사명 토큰은 키워드 중복 방지를 위해 제외
-  var metaTokens = (info.author + ' ' + info.publisher + ' ' + info.title)
+  // 작가명·출판사명·제목 토큰은 키워드 중복 방지를 위해 제외
+  var metaTokens = ((info.author || '') + ' ' + (info.publisher || '') + ' ' + (info.title || ''))
     .split(/[\s:,;·/()[\]]+/)
     .map(function (w) { return w.replace(/(지은이|옮긴이|저자|글|그림|기획|감수)$/g, ''); });
   for (var m = 0; m < metaTokens.length; m++) {
@@ -719,8 +741,9 @@ function extractContentKeywords_(info) {
     if (mn && mn.length >= 2) excluded[mn] = true;
   }
 
-  var fullText = [info.subject, info.desc].filter(Boolean).join(' ');
-  if (!fullText) return [];
+  var subjectRaw = cleanText_(info.subject || '');
+  var bodyText = cleanText_(info.desc || '');
+  if (!subjectRaw && !bodyText) return [];
 
   var results = [];
   var seenNorms = [];
@@ -728,15 +751,15 @@ function extractContentKeywords_(info) {
 
   function isExcludedOrDup(phrase, canonical) {
     var norm = normalizeKeyText_(phrase);
-    if (!norm || norm.length < 2 || norm.length > 18) return true;
+    if (!norm || norm.length < 2 || norm.length > 10) return true;
     if (excluded[norm]) return true;
     if (canonical && seenCanonical[canonical]) return true;
-    // 문학 구분과 중복되는 단어 및 선택된 주제 분류와 동일한 단어 제외
     if (norm === '아동' || norm === '청소년' || norm === '아동문학' || norm === '청소년문학') return true;
+    // 선택된 주제 분류와 동일한 단어 제외
     for (var ti = 0; ti < topicNorms.length; ti++) {
       if (norm === topicNorms[ti]) return true;
     }
-    // 유사/중복 구절 확인 (이미 담긴 키워드와 동일하거나 포함 관계인 경우 중복 방지)
+    // 이미 담긴 키워드와 동일하거나 포함 관계인 중복 제거
     for (var ri = 0; ri < seenNorms.length; ri++) {
       var prev = seenNorms[ri];
       if (norm === prev) return true;
@@ -750,7 +773,10 @@ function extractContentKeywords_(info) {
   }
 
   function pushKeyword(phrase, canonical) {
-    var cleaned = cleanText_(phrase).replace(/^[,.;:!?'"“”‘’()[\]·]+|[,.;:!?'"“”‘’()[\]·]+$/g, '');
+    if (results.length >= MAX_KEYWORDS) return false;
+    var cleaned = cleanText_(phrase)
+      .replace(/^[,.;:!?'"“”‘’()[\]·]+|[,.;:!?'"“”‘’()[\]·]+$/g, '')
+      .replace(/\s+/g, '');
     if (!cleaned || isExcludedOrDup(cleaned, canonical)) return false;
     results.push(cleaned);
     seenNorms.push(normalizeKeyText_(cleaned));
@@ -758,97 +784,182 @@ function extractContentKeywords_(info) {
     return true;
   }
 
-  // (A) 실제 텍스트에 등장하는 구체적 사건·구절·핵심 개념 사전 (근거 없이 추측 추가 금지)
-  var conceptPatterns = [
-    ['5·18 민주화 운동', /5[·.\s]?18|오월\s*광주|광주\s*항쟁|광주\s*민주화/, 'may18'],
-    ['국가 폭력', /국가\s*폭력|계엄군|군부\s*독재|권력의\s*폭력/, 'state_violence'],
-    ['학교 폭력', /학교\s*폭력|따돌림|괴롭힘|왕따/, 'school_violence'],
-    ['기후 위기', /기후\s*위기|기후\s*변화|지구\s*온난화/, 'climate_crisis'],
-    ['환경 보호', /환경\s*보호|생태계|플라스틱|재활용|환경\s*오염/, 'env_protect'],
-    ['인간 존엄', /인간의?\s*존엄|존엄성|존엄/, 'dignity'],
-    ['기억과 증언', /증언|살아남은|생존자|기억하|잊지\s*않/, 'memory_witness'],
-    ['상실과 애도', /애도|장례|죽음|희생|잃어버린|상실/, 'grief'],
-    ['트라우마와 치유', /트라우마|상처|치유|회복/, 'healing'],
-    ['자유와 저항', /저항|항거|민주주의|투쟁/, 'resistance'],
-    ['인공지능·윤리', /인공지능\s*윤리|AI\s*윤리|기술\s*윤리/, 'ai_ethics'],
-    ['인공지능·로봇', /인공지능|AI|로봇|알고리즘/, 'ai_robot'],
-    ['시간 여행', /시간\s*여행|타임\s*슬립|과거로|미래로/, 'time_travel'],
-    ['우주 탐사', /우주선|외계|행성|우주\s*탐사/, 'space_explore'],
-    ['가족 관계', /가족|부모|형제|자매|어머니|아버지|할머니|할아버지/, 'family'],
-    ['우정과 연대', /우정|친구|벗|연대|함께\s*싸우/, 'friendship'],
-    ['성장과 자아 찾기', /정체성|자아|사춘기|성장|어른이/, 'identity'],
-    ['용기와 선택', /용기|결단|선택|도전/, 'courage'],
-    ['차별과 편견', /차별|편견|소수자|불평등|선입견/, 'prejudice'],
-    ['공감과 배려', /공감|배려|이해|위로|화해/, 'empathy'],
-    ['생명 존중', /생명|공존|유기견|길고양이|멸종/, 'life'],
-    ['진실과 비밀', /진실|비밀|단서|진상|실종/, 'truth'],
-    ['권력과 정의', /권력|부정부패|정의|불의|진실\s*규명/, 'justice'],
-    ['전쟁과 평화', /전쟁|피난|평화|분단|참전/, 'war_peace'],
-    ['가난과 노동', /가난|빈곤|노동|생계|일자/, 'labor'],
-    ['고독과 소외', /고독|외로움|소외|고립/, 'solitude'],
-    ['꿈과 진로', /꿈|진로|열정|목표|재능/, 'dream'],
-    ['사랑과 이별', /사랑|이별|그리움|마음을\s*전/, 'love'],
-  ];
-
-  // 1차: 핵심 개념·사건·가치 (실제 텍스트에 나타난 것만 추가)
-  var conceptAdded = [];
-  for (var c = 0; c < conceptPatterns.length; c++) {
-    var label = conceptPatterns[c][0];
-    var regex = conceptPatterns[c][1];
-    var canonical = conceptPatterns[c][2];
-    if (regex.test(info.desc) || regex.test(info.subject)) {
-      conceptAdded.push({ label: label, canonical: canonical });
+  // (1) 국립중앙도서관 SUBJECT에서 구체적인 소재와 분야 최대 2개 추출
+  if (subjectRaw) {
+    var subjectChunks = subjectRaw.split(/[>/,;·|]+/);
+    var subjectCount = 0;
+    for (var sp = 0; sp < subjectChunks.length && subjectCount < MAX_SUBJECT_KEYWORDS; sp++) {
+      var chunk = cleanText_(subjectChunks[sp]);
+      // "우정과 연대", "환경과 생태" 같은 복합 표현은 개별 명사로 분리
+      var subTokens = chunk
+        .split(/\s*(?:및|또는|그리고)\s*|(?<=.{2,})(?:과|와)\s+/)
+        .map(function (tok) { return stripKoreanJosa_(tok.trim()); });
+      for (var st = 0; st < subTokens.length && subjectCount < MAX_SUBJECT_KEYWORDS; st++) {
+        var sTok = subTokens[st];
+        if (!sTok || /\s/.test(sTok)) continue;
+        if (/^\d+(?:년|월|일|권|부|편|장|회|차|주년|세|살|위)?$/.test(sTok)) continue;
+        if (pushKeyword(sTok, '')) {
+          subjectCount++;
+        }
+      }
     }
   }
 
-  // (B) SUBJECT에서 추출한 구체적 소재/분야 (주제 분류와 겹치는 단어 제외)
-  var subjectParts = info.subject
-    .split(/[>/,;·|]+/)
-    .map(function (s) { return s.trim(); })
-    .filter(function (s) { return s.length >= 2 && s.length <= 16; });
-  for (var sp = 0; sp < subjectParts.length && results.length < 2; sp++) {
-    pushKeyword(subjectParts[sp], '');
+  // (2) 개별 명사형 키워드 사전 (복합 표현 사용 금지, 우선순위: 갈등·사건 → 핵심 주제 → 핵심 가치 → 인물·관계)
+  // [키워드, 정규식, 우선순위 그룹, 의미 중복 방지 키]
+  var keywordRules = [
+    // --- 갈등 및 사건 (priority 1) ---
+    ['학교폭력', /학교\s*폭력|학폭/, 'conflict', 'school_violence'],
+    ['국가폭력', /국가\s*폭력|계엄군|군부\s*독재/, 'conflict', 'state_violence'],
+    ['마녀사냥', /마녀\s*사냥/, 'conflict', 'witch_hunt'],
+    ['기후위기', /기후\s*위기|기후\s*변화|지구\s*온난화/, 'conflict', 'climate_crisis'],
+    ['환경오염', /환경\s*오염|플라스틱\s*오염|미세\s*먼지/, 'conflict', 'env_pollution'],
+    ['편견', /편견|선입견/, 'conflict', 'bias'],
+    ['소문', /소문|헛소문|루머/, 'conflict', 'rumor'],
+    ['차별', /차별|불평등/, 'conflict', 'discrimination'],
+    ['실종', /실종/, 'conflict', 'missing'],
+    ['따돌림', /따돌림|왕따/, 'conflict', 'bully'],
+    ['괴롭힘', /괴롭힘|괴롭히/, 'conflict', 'harass'],
+    ['트라우마', /트라우마/, 'conflict', 'trauma'],
+    ['상처', /상처/, 'conflict', 'wound'],
+    ['폭력', /폭력/, 'conflict', 'violence'],
+    ['전쟁', /전쟁|피난|참전/, 'conflict', 'war'],
+    ['분단', /분단/, 'conflict', 'division'],
+    ['민주화', /민주화|5[·.\s]?18|광주\s*항쟁/, 'conflict', 'democratization'],
+    ['저항', /저항|항거|투쟁/, 'conflict', 'resistance'],
+    ['범죄', /범죄|살인|범행/, 'conflict', 'crime'],
+    ['갈등', /갈등/, 'conflict', 'conflict'],
+    ['배신', /배신/, 'conflict', 'betrayal'],
+    ['오해', /오해/, 'conflict', 'misunderstanding'],
+    ['거짓말', /거짓말/, 'conflict', 'lie'],
+    ['소외', /소외|고립/, 'conflict', 'alienation'],
+    ['가난', /가난|빈곤/, 'conflict', 'poverty'],
+    ['노동', /노동|생계/, 'conflict', 'labor'],
+    ['상실', /상실/, 'conflict', 'loss'],
+    ['죽음', /죽음|희생/, 'conflict', 'death'],
+    ['이별', /이별/, 'conflict', 'parting'],
+    ['부정부패', /부정\s*부패|불의/, 'conflict', 'corruption'],
+    ['재난', /재난|재해/, 'conflict', 'disaster'],
+
+    // --- 핵심 주제 (priority 2) ---
+    ['우정', /우정/, 'theme', 'friendship'],
+    ['가족', /가족/, 'theme', 'family'],
+    ['성장', /성장|사춘기/, 'theme', 'growth'],
+    ['연대', /연대/, 'theme', 'solidarity'],
+    ['사랑', /사랑/, 'theme', 'love'],
+    ['자유', /자유/, 'theme', 'freedom'],
+    ['평화', /평화/, 'theme', 'peace'],
+    ['치유', /치유|회복/, 'theme', 'healing'],
+    ['기억', /기억/, 'theme', 'memory'],
+    ['증언', /증언|생존자/, 'theme', 'witness'],
+    ['애도', /애도|장례/, 'theme', 'grief'],
+    ['정체성', /정체성|자아/, 'theme', 'identity'],
+    ['고독', /고독|외로움/, 'theme', 'loneliness'],
+    ['비밀', /비밀/, 'theme', 'secret'],
+    ['진실', /진실|진상/, 'theme', 'truth'],
+    ['도전', /도전/, 'theme', 'challenge'],
+    ['모험', /모험|탐험/, 'theme', 'adventure'],
+    ['생존', /생존|살아남/, 'theme', 'survival'],
+    ['공존', /공존/, 'theme', 'coexistence'],
+    ['생명', /생명/, 'theme', 'life'],
+    ['환경', /환경|생태계|재활용/, 'theme', 'environment'],
+    ['인공지능', /인공\s*지능|\bAI\b/i, 'theme', 'ai'],
+    ['로봇', /로봇/, 'theme', 'robot'],
+    ['우주', /우주선|우주\s*탐사|외계|행성/, 'theme', 'space'],
+    ['시간여행', /시간\s*여행|타임\s*슬립/, 'theme', 'time_travel'],
+    ['희망', /희망/, 'theme', 'hope'],
+    ['꿈', /(?:^|[^가-힣])꿈/, 'theme', 'dream'],
+    ['진로', /진로/, 'theme', 'career'],
+
+    // --- 핵심 가치 및 개념 (priority 3) ---
+    ['신뢰', /신뢰|믿음/, 'value', 'trust'],
+    ['책임', /책임/, 'value', 'responsibility'],
+    ['존중', /존중/, 'value', 'respect'],
+    ['평등', /평등/, 'value', 'equality'],
+    ['정의', /정의/, 'value', 'justice'],
+    ['용기', /용기/, 'value', 'courage'],
+    ['공감', /공감/, 'value', 'empathy'],
+    ['배려', /배려/, 'value', 'care'],
+    ['화해', /화해/, 'value', 'reconciliation'],
+    ['위로', /위로/, 'value', 'comfort'],
+    ['이해', /이해/, 'value', 'understanding'],
+    ['협력', /협력|협동/, 'value', 'cooperation'],
+    ['정직', /정직/, 'value', 'honesty'],
+    ['인권', /인권/, 'value', 'human_rights'],
+    ['존엄', /존엄성|존엄/, 'value', 'dignity'],
+    ['나눔', /나눔/, 'value', 'sharing'],
+    ['관용', /관용/, 'value', 'tolerance'],
+    ['공정', /공정/, 'value', 'fairness'],
+    ['자존감', /자존감/, 'value', 'self_esteem'],
+    ['양심', /양심/, 'value', 'conscience'],
+    ['인내', /인내/, 'value', 'patience'],
+    ['약속', /약속/, 'value', 'promise'],
+
+    // --- 인물 및 관계 (priority 4) ---
+    ['친구', /친구|단짝/, 'relation', 'friend'],
+    ['부모', /부모님|부모/, 'relation', 'parents'],
+    ['형제', /형제|남매/, 'relation', 'siblings'],
+    ['자매', /자매/, 'relation', 'sisters'],
+    ['할머니', /할머니/, 'relation', 'grandma'],
+    ['할아버지', /할아버지/, 'relation', 'grandpa'],
+    ['어머니', /(?<!할)어머니|엄마/, 'relation', 'mother'],
+    ['아버지', /(?<!할)아버지|아빠/, 'relation', 'father'],
+    ['선생님', /선생님|교사/, 'relation', 'teacher'],
+    ['이웃', /이웃/, 'relation', 'neighbor'],
+    ['동료', /동료/, 'relation', 'colleague'],
+    ['반려동물', /반려\s*(?:동물|견|묘)/, 'relation', 'pet'],
+    ['고양이', /고양이|길고양이/, 'relation', 'cat'],
+    ['강아지', /강아지|유기견/, 'relation', 'dog'],
+  ];
+
+  var buckets = { conflict: [], theme: [], value: [], relation: [] };
+  var matchSourceText = [bodyText, subjectRaw].filter(Boolean).join(' ');
+  for (var c = 0; c < keywordRules.length; c++) {
+    var rule = keywordRules[c];
+    if (rule[1].test(matchSourceText)) {
+      buckets[rule[2]].push({ label: rule[0], canonical: rule[3] });
+    }
   }
 
-  // (C) 본문 기반 핵심 소재/대상 명사 추출 (조사 제거 + 어미/불용어 제외 + 빈도 기반)
-  var rawWords = info.desc
-    .replace(/[^가-힣A-Za-z0-9·\s]/g, ' ')
-    .split(/\s+/);
-  var freq = {};
-  for (var w = 0; w < rawWords.length; w++) {
-    var rawWord = cleanText_(rawWords[w]);
-    var token = stripKoreanJosa_(rawWord);
-    var normTok = normalizeKeyText_(token);
-    if (!normTok || normTok.length < 2 || normTok.length > 8) continue;
-    if (/^\d+$/.test(normTok)) continue;
-    if (/(하다|하는|하며|했다|된다|되는|같은|있는|없는|남은|속에|에서|에게|으로|부터|까지|하|되|내어|풀며|보여|이며)$/.test(token)) continue;
-    if (excluded[normTok] || excluded[normalizeKeyText_(rawWord)]) continue;
-    // 주제어와 동일하면 건너뜀
-    if (topicNorms.indexOf(normTok) !== -1) continue;
-    freq[normTok] = (freq[normTok] || 0) + 1;
-    if (!freq['_orig_' + normTok]) freq['_orig_' + normTok] = token;
+  // 갈등·사건 → 핵심 주제 우선 추가
+  var prioOrder = ['conflict', 'theme', 'value', 'relation'];
+  for (var po = 0; po < prioOrder.length && results.length < MAX_KEYWORDS; po++) {
+    var list = buckets[prioOrder[po]];
+    for (var li = 0; li < list.length && results.length < MAX_KEYWORDS; li++) {
+      pushKeyword(list[li].label, list[li].canonical);
+    }
   }
 
-  var rankedTokens = Object.keys(freq)
-    .filter(function (k) { return k.indexOf('_orig_') !== 0 && freq[k] >= 2; })
-    .sort(function (a, b) {
-      if (freq[b] !== freq[a]) return freq[b] - freq[a];
-      return b.length - a.length;
-    });
+  // (3) 여전히 7개 미만이면 본문 반복 핵심 명사(2회 이상)로 보완
+  if (results.length < MAX_KEYWORDS && bodyText) {
+    var rawWords = bodyText
+      .replace(/[^가-힣A-Za-z0-9\s]/g, ' ')
+      .split(/\s+/);
+    var freq = {};
+    for (var w = 0; w < rawWords.length; w++) {
+      var rawWord = cleanText_(rawWords[w]);
+      var token = stripKoreanJosa_(rawWord);
+      var normTok = normalizeKeyText_(token);
+      if (!normTok || normTok.length < 2 || normTok.length > 8) continue;
+      if (/^\d+(?:년|월|일|권|부|편|장|회|차|주년|만|억|천|배|개|명|살|세|위|종)?$/.test(normTok)) continue;
+      if (/(?:문학상|신인상|한정판|기념판|개정판|특별판|증보판|완결판|문고판|양장본|수상작|선정작)$/.test(token)) continue;
+      if (/(하다|하는|하며|했다|된다|되는|같은|있는|없는|남은|속에|에서|에게|으로|부터|까지|하|되|내어|풀며|보여|이며|받고|하며|하고)$/.test(token)) continue;
+      if (excluded[normTok] || excluded[normalizeKeyText_(rawWord)]) continue;
+      if (topicNorms.indexOf(normTok) !== -1) continue;
+      freq[normTok] = (freq[normTok] || 0) + 1;
+      if (!freq['_orig_' + normTok]) freq['_orig_' + normTok] = token;
+    }
 
-  // 핵심 개념/구절 우선 추가 (최대 4개)
-  for (var ca = 0; ca < conceptAdded.length && results.length < 5; ca++) {
-    pushKeyword(conceptAdded[ca].label, conceptAdded[ca].canonical);
-  }
+    var rankedTokens = Object.keys(freq)
+      .filter(function (k) { return k.indexOf('_orig_') !== 0 && freq[k] >= 2; })
+      .sort(function (a, b) {
+        if (freq[b] !== freq[a]) return freq[b] - freq[a];
+        return b.length - a.length;
+      });
 
-  // 본문 반복 핵심 소재 명사로 보완 (최대 7개까지 균형 조합)
-  for (var rt = 0; rt < rankedTokens.length && results.length < 7; rt++) {
-    pushKeyword(freq['_orig_' + rankedTokens[rt]], '');
-  }
-
-  // 여전히 적다면 남은 개념 키워드로 보완 (최대 7개)
-  for (var cb = 0; cb < conceptAdded.length && results.length < 7; cb++) {
-    pushKeyword(conceptAdded[cb].label, conceptAdded[cb].canonical);
+    for (var rt = 0; rt < rankedTokens.length && results.length < MAX_KEYWORDS; rt++) {
+      pushKeyword(freq['_orig_' + rankedTokens[rt]], '');
+    }
   }
 
   return results;
