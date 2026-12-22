@@ -264,7 +264,7 @@ function makeCacheKey_(mode, query) {
     })
     .join('')
     .slice(0, 40);
-  return 'bs_' + hex;
+  return 'bs_v3_' + hex;
 }
 
 /* ===== 외부 API 병렬 호출 (UrlFetchApp.fetchAll) ===== */
@@ -450,7 +450,7 @@ function parseNlResponse_(data) {
       isbn: isbn13 || rawIsbn,
       isbn13: isbn13,
       title: cleanText_(doc.TITLE) + (vol ? ' ' + vol : ''),
-      author: cleanText_(doc.AUTHOR),
+      author: cleanAuthorNames_(doc.AUTHOR),
       publisher: cleanText_(doc.PUBLISHER),
       // 책 소개 본문 텍스트가 응답에 실제 포함된 경우에만 보조 사용
       desc: cleanText_(doc.BOOK_INTRODUCTION || doc.BOOK_SUMMARY || ''),
@@ -483,7 +483,7 @@ function parseYes24Response_(body) {
         isbn: isbn13 || cleanIsbnDigits_(item.isbn13 || item.isbn10 || ''),
         isbn13: isbn13,
         title: cleanText_(item.title),
-        author: cleanText_(item.author),
+        author: cleanAuthorNames_(item.author),
         publisher: cleanText_(item.publisher),
         goodsSortNm: cleanText_(item.goodsSortNm || item.goodsType),
         desc: desc,
@@ -507,11 +507,17 @@ function parseYes24Response_(body) {
  */
 function mergeRecords_(nl, y24) {
   var title = (nl && nl.title) || (y24 && y24.title) || '';
-  var author = (nl && nl.author) || (y24 && y24.author) || '';
+  var author = cleanAuthorNames_((nl && nl.author) || (y24 && y24.author) || '');
   var publisher = (nl && nl.publisher) || (y24 && y24.publisher) || '';
   var isbn = (nl && (nl.isbn13 || nl.isbn)) || (y24 && (y24.isbn13 || y24.isbn)) || '';
   var desc = (y24 && y24.desc) || (nl && nl.desc) || '';
-  var analysisText = [y24 && y24.analysisText, nl && nl.desc, desc].filter(Boolean).join(' ');
+  var analysisParts = [];
+  if (y24 && y24.analysisText) analysisParts.push(y24.analysisText);
+  else if (desc) analysisParts.push(desc);
+  if (nl && nl.desc && (!y24 || !y24.analysisText || y24.analysisText.indexOf(nl.desc) === -1)) {
+    analysisParts.push(nl.desc);
+  }
+  var analysisText = analysisParts.join(' ');
   var cover = (y24 && y24.cover) || (nl && nl.cover) || '';
   var storeUrl = (y24 && y24.storeUrl) || '';
   // 실제 미리보기 URL이 제공되지 않으면 빈 값 유지 (storeUrl을 복사하지 않음)
@@ -725,7 +731,8 @@ function extractContentKeywords_(info) {
     if (!norm || norm.length < 2 || norm.length > 18) return true;
     if (excluded[norm]) return true;
     if (canonical && seenCanonical[canonical]) return true;
-    // 선택된 주제 분류와 동일한 단어 제외
+    // 문학 구분과 중복되는 단어 및 선택된 주제 분류와 동일한 단어 제외
+    if (norm === '아동' || norm === '청소년' || norm === '아동문학' || norm === '청소년문학') return true;
     for (var ti = 0; ti < topicNorms.length; ti++) {
       if (norm === topicNorms[ti]) return true;
     }
@@ -886,6 +893,107 @@ function cleanText_(value) {
     .replace(/&#39;/gi, "'")
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function cleanAuthorNames_(raw) {
+  var s = cleanText_(raw);
+  if (!s) return '';
+
+  // 보호: 글/그림, 글,그림 같은 복합 역할 표기를 단일 토큰으로 정규화
+  s = s.replace(/글\s*[·ㆍ\/,&]\s*그림/g, '글·그림');
+
+  // 괄호 안의 역할 표기 뒤 이어지는 다음 인물 앞에 구분자 삽입
+  // 예: "한강 (지은이) 김철수 (옮긴이)" -> "한강 (지은이); 김철수 (옮긴이)"
+  s = s.replace(/(\(\s*(?:글·그림|글그림|지은이|지음|저자|공저|저|글|그림|일러스트레이터|일러스트|작가|원작자|원작|엮은이|엮음|편저|편자|감수|기획|각색|만화|구성|사진|옮긴이|옮김|역자|번역자|번역가|번역|역)\s*\))\s+(?=[^\s;,|])/g, '$1; ');
+
+  // 중간에 등장하는 콜론형 역할 접두어 앞에 구분자 삽입
+  // 예: "지은이: 한강 그림: 김철수 옮긴이: 박민수"
+  s = s.replace(/\s+(?=(?:글·그림|글그림|지은이|저자|엮은이|원작자|원작|편저|편자|감수|기획|옮긴이|역자|번역자|번역가|번역|일러스트레이터|일러스트|글|그림|역)\s*[:：])/g, '; ');
+
+  var transPrefixRe = /^(?:우리말로?\s*옮김|옮긴이|옮김|역자|번역자|번역가|번역|역|translated\s+by|trans\.?)\s*(?:[:：]\s*|\s+)/i;
+  var transSuffixRe = /(?:\(\s*(?:우리말로?\s*옮김|옮긴이|옮김|역자|번역자|번역가|번역|역)\s*\)|\s+(?:우리말로?\s*옮김|옮긴이|옮김|역자|번역자|번역가|번역|역))\s*$/i;
+  var authorPrefixRe = /^(?:글·그림|글그림|지은이|지음|저자|공저|저|글|그림|일러스트레이터|일러스트|작가|원작자|원작|엮은이|엮음|편저|편자|감수|기획|각색|만화|구성|사진)\s*(?:[:：]\s*|\s+)/i;
+  var authorSuffixRe = /(?:\(\s*(?:글·그림|글그림|지은이|지음|저자|공저|저|글|그림|일러스트레이터|일러스트|작가|원작자|원작|엮은이|엮음|편저|편자|감수|기획|각색|만화|구성|사진)\s*\)|\s+(?:글·그림|글그림|지은이|지음|저자|공저|저|글|그림|일러스트레이터|일러스트|작가|원작자|원작|엮은이|엮음|편저|편자|감수|기획|각색|만화|구성|사진))\s*$/i;
+  var pureRoleRe = /^(?:글·그림|글그림|지은이|지음|저자|공저|저|글|그림|일러스트레이터|일러스트|작가|원작자|원작|엮은이|엮음|편저|편자|감수|기획|각색|만화|구성|사진|옮긴이|옮김|역자|번역자|번역가|번역|역|외|등)$/i;
+
+  var authorRoleAnyRe = /(?:글·그림|글그림|지은이|지음|저자|공저|일러스트레이터|일러스트|원작자|원작|엮은이|엮음|편저|편자|감수|기획|각색|만화|구성|사진|\(\s*(?:저|글|그림)\s*\)|(?:저|글|그림)\s*[:：]|\s+(?:저|글|그림)(?:\s*[,/]|$))/i;
+
+  var groups = s.split(/[;|]+/);
+  var names = [];
+  var seen = {};
+
+  for (var g = 0; g < groups.length; g++) {
+    var grp = groups[g].trim();
+    if (!grp) continue;
+
+    // 그룹 전체가 번역자 표기로 시작하거나 끝나고 저자 역할이 전혀 없는 경우 전체 제외
+    var grpIsTrans = false;
+    if (transPrefixRe.test(grp) && !authorRoleAnyRe.test(grp)) {
+      grpIsTrans = true;
+    } else if (transSuffixRe.test(grp)) {
+      var withoutTransSuf = grp.replace(transSuffixRe, '').trim();
+      if (!authorRoleAnyRe.test(withoutTransSuf)) {
+        grpIsTrans = true;
+      }
+    }
+    if (grpIsTrans) continue;
+
+    // 그룹 접두 저자 역할 표기 제거 (예: "지은이: 한강, 김철수")
+    while (authorPrefixRe.test(grp)) {
+      grp = grp.replace(authorPrefixRe, '').trim();
+    }
+    // 그룹 끝 저자 역할 표기 제거 (예: "홍길동, 김철수 공저")
+    while (authorSuffixRe.test(grp)) {
+      grp = grp.replace(authorSuffixRe, '').trim();
+    }
+
+    var parts = grp.split(/[,/]+/);
+    var activeTrans = false;
+    for (var p = 0; p < parts.length; p++) {
+      var part = parts[p].trim();
+      if (!part) continue;
+
+      if (transPrefixRe.test(part)) {
+        activeTrans = true;
+        continue;
+      }
+      if (authorPrefixRe.test(part)) {
+        activeTrans = false;
+        while (authorPrefixRe.test(part)) {
+          part = part.replace(authorPrefixRe, '').trim();
+        }
+      } else if (transSuffixRe.test(part)) {
+        continue;
+      } else if (activeTrans) {
+        if (authorSuffixRe.test(part)) {
+          activeTrans = false;
+        } else {
+          continue;
+        }
+      }
+
+      while (authorSuffixRe.test(part)) {
+        part = part.replace(authorSuffixRe, '').trim();
+      }
+      // 남은 괄호 역할이나 단독 구분 기호 정리
+      part = part
+        .replace(/\(\s*(?:글·그림|글그림|지은이|지음|저자|공저|저|글|그림|일러스트레이터|일러스트|작가|원작자|원작|엮은이|엮음|편저|편자|감수|기획|각색|만화|구성|사진)\s*\)/g, '')
+        .replace(/\s+(?:외|등)$/g, '')
+        .replace(/^[:：,·ㆍ/\-()\s]+|[:：,·ㆍ/\-()\s]+$/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      if (!part || pureRoleRe.test(part)) continue;
+      // 괄호 안의 중복 표기 제거 예: "한강 (한강)"
+      part = part.replace(/^(.+?)\s*\(\1\)$/i, '$1').trim();
+      var key = part.toLowerCase().replace(/\s+/g, '');
+      if (seen[key]) continue;
+      seen[key] = true;
+      names.push(part);
+    }
+  }
+
+  return names.join(', ');
 }
 
 function safeHttpUrl_(url) {

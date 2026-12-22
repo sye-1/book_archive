@@ -121,6 +121,11 @@
   .ftabs button{background:none;border:1px solid var(--line);border-radius:20px;padding:6px 16px;font-size:15px;color:var(--point)}
   .ftabs button.on{background:#264e40;color:#fff;border-color:#264e40}
   .frow{padding:6px 0 0}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:3px;background:#f4f5f0;gap:2px}
+  .seg button{border:none;background:none;padding:6px 16px;border-radius:999px;font-size:14px;color:var(--point);cursor:pointer;transition:background .15s,color .15s}
+  .seg button:hover:not(.on){background:#e9ece4}
+  .seg button.on{background:#264e40;color:#fff}
+  .seg button:focus-visible{outline:2px solid var(--point2);outline-offset:2px}
 
   /* 작가 + 읽음/소장 한 줄, 표지 오른쪽 끝에 맞춤 */
   .card .row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px}
@@ -379,34 +384,55 @@ function renderHome(){fill('homeGrid',books.filter(b=>b.preview||b.hasPdf),
 
 /* ===== 2. 검색 ===== */
 let fTab='genre';   // 지금 열려 있는 큰 분류
+let fGenre='';      // '' = 전체, '아동문학', '청소년문학'
+let fCountry='';    // '' = 전체, '국내문학', '해외문학'
 function buildFilters(){
-  const groups=[['문학구분','genre',GENRES],['국가구분','country',COUNTRIES],['주제분류','topics',TOPICS]];
+  const tabs=[['문학구분','genre'],['국가구분','country'],['주제분류','topics']];
+  const segRow=(group,list,current)=>`<div class="frow" data-g="${group}">`+
+    `<div class="seg" role="radiogroup" aria-label="${group==='genre'?'문학 구분':'국가 구분'}">`+
+    [['전체',''],...list.map(v=>[v,v])].map(([label,val])=>
+      `<button type="button" role="radio" aria-checked="${current===val?'true':'false'}" class="${current===val?'on':''}" data-val="${esc(val)}" onclick="setSegFilter('${group}','${esc(val)}')">${esc(label)}</button>`
+    ).join('')+
+    `</div></div>`;
   $('filters').innerHTML=
-    `<div class="ftabs">${groups.map(([n,k])=>
+    `<div class="ftabs">${tabs.map(([n,k])=>
       `<button type="button" data-t="${k}" onclick="setFTab('${k}')">${n}<span class="cnt"></span></button>`).join('')}</div>`+
-    groups.map(([n,k,list])=>`<div class="frow" data-g="${k}">${list.map(v=>
-      `<label><input type="checkbox" data-k="${k}" value="${v}" onchange="renderSearch();setFTab(fTab)"> ${v}</label>`).join('')}</div>`).join('');
+    segRow('genre',GENRES,fGenre)+
+    segRow('country',COUNTRIES,fCountry)+
+    `<div class="frow" data-g="topics">${TOPICS.map(v=>
+      `<label><input type="checkbox" data-k="topics" value="${v}" onchange="renderSearch();setFTab(fTab)"> ${v}</label>`).join('')}</div>`;
   setFTab(fTab);
+}
+function setSegFilter(group,val){
+  if(group==='genre')fGenre=val;
+  else if(group==='country')fCountry=val;
+  document.querySelectorAll(`#filters .frow[data-g="${group}"] .seg button`).forEach(btn=>{
+    const on=btn.dataset.val===val;
+    btn.classList.toggle('on',on);
+    btn.setAttribute('aria-checked',on?'true':'false');
+  });
+  setFTab(fTab);
+  renderSearch();
 }
 /* 탭 바꾸기 + 선택 개수 표시 */
 function setFTab(k){
   fTab=k;
   document.querySelectorAll('.ftabs button').forEach(b=>{
-    const n=document.querySelectorAll(`#filters input[data-k=${b.dataset.t}]:checked`).length;
-    b.classList.toggle('on',b.dataset.t===k);
+    const t=b.dataset.t;
+    const n=t==='genre'?(fGenre?1:0):t==='country'?(fCountry?1:0):document.querySelectorAll('#filters input[data-k=topics]:checked').length;
+    b.classList.toggle('on',t===k);
     b.querySelector('.cnt').textContent=n?` (${n})`:'';
   });
   document.querySelectorAll('#filters .frow').forEach(r=>r.style.display=r.dataset.g===k?'flex':'none');
 }
 function renderSearch(){
   const q=$('q').value.trim().toLowerCase();
-  const chk=k=>[...document.querySelectorAll(`#filters input[data-k=${k}]:checked`)].map(i=>i.value);
-  const g=chk('genre'),c=chk('country'),t=chk('topics');
+  const t=[...document.querySelectorAll('#filters input[data-k=topics]:checked')].map(i=>i.value);
   const list=books.filter(b=>{
     const text=[b.title,b.author,b.publisher,b.isbn||'',...(b.keywords||[])].join(' ').toLowerCase();
     return (!q||text.includes(q))
-      &&(!g.length||g.includes(b.genre))
-      &&(!c.length||c.includes(b.country))
+      &&(!fGenre||b.genre===fGenre)
+      &&(!fCountry||b.country===fCountry)
       &&(!t.length||t.some(x=>(b.topics||[]).includes(x)));   // 같은 그룹 안에서는 하나라도 맞으면 표시
   });
   fill('searchGrid',list,'조건에 맞는 책이 없어요.');
@@ -522,7 +548,7 @@ async function runAutoSearch(){
         ${coverUrl?`<img class="as-thumb" src="${esc(coverUrl)}" alt="${esc(item.title)}" onerror="this.style.display='none'">`:`<div class="as-thumb"></div>`}
         <div class="as-info">
           <strong>${esc(item.title||'(제목 없음)')}</strong>
-          <div class="as-meta">${esc([item.author,item.publisher,item.isbn?`ISBN ${item.isbn}`:''].filter(Boolean).join(' · '))}</div>
+          <div class="as-meta">${esc([cleanAuthorNames(item.author),item.publisher,item.isbn?`ISBN ${item.isbn}`:''].filter(Boolean).join(' · '))}</div>
           <div>${(item.sources||[]).map(s=>`<span class="as-src">${esc(s)}</span>`).join('')}</div>
         </div>
       </div>`;
@@ -535,9 +561,65 @@ async function runAutoSearch(){
     $('as_btn').disabled=false; $('as_btn').textContent='검색';
   }
 }
-/* 주제 분류에 선택된 단어(및 하위 토큰)와 중복되는 키워드 제거 */
+/* 작가명 정리: 역할 표기 제거, 복수 작가 구분, 번역자 제외 */
+function cleanAuthorNames(raw){
+  let s=String(raw??'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
+  if(!s)return'';
+  s=s.replace(/글\s*[·ㆍ\/,&]\s*그림/g,'글·그림');
+  s=s.replace(/(\(\s*(?:글·그림|글그림|지은이|지음|저자|공저|저|글|그림|일러스트레이터|일러스트|작가|원작자|원작|엮은이|엮음|편저|편자|감수|기획|각색|만화|구성|사진|옮긴이|옮김|역자|번역자|번역가|번역|역)\s*\))\s+(?=[^\s;,|])/g,'$1; ');
+  s=s.replace(/\s+(?=(?:글·그림|글그림|지은이|저자|엮은이|원작자|원작|편저|편자|감수|기획|옮긴이|역자|번역자|번역가|번역|일러스트레이터|일러스트|글|그림|역)\s*[:：])/g,'; ');
+  const transPrefixRe=/^(?:우리말로?\s*옮김|옮긴이|옮김|역자|번역자|번역가|번역|역|translated\s+by|trans\.?)\s*(?:[:：]\s*|\s+)/i;
+  const transSuffixRe=/(?:\(\s*(?:우리말로?\s*옮김|옮긴이|옮김|역자|번역자|번역가|번역|역)\s*\)|\s+(?:우리말로?\s*옮김|옮긴이|옮김|역자|번역자|번역가|번역|역))\s*$/i;
+  const authorPrefixRe=/^(?:글·그림|글그림|지은이|지음|저자|공저|저|글|그림|일러스트레이터|일러스트|작가|원작자|원작|엮은이|엮음|편저|편자|감수|기획|각색|만화|구성|사진)\s*(?:[:：]\s*|\s+)/i;
+  const authorSuffixRe=/(?:\(\s*(?:글·그림|글그림|지은이|지음|저자|공저|저|글|그림|일러스트레이터|일러스트|작가|원작자|원작|엮은이|엮음|편저|편자|감수|기획|각색|만화|구성|사진)\s*\)|\s+(?:글·그림|글그림|지은이|지음|저자|공저|저|글|그림|일러스트레이터|일러스트|작가|원작자|원작|엮은이|엮음|편저|편자|감수|기획|각색|만화|구성|사진))\s*$/i;
+  const pureRoleRe=/^(?:글·그림|글그림|지은이|지음|저자|공저|저|글|그림|일러스트레이터|일러스트|작가|원작자|원작|엮은이|엮음|편저|편자|감수|기획|각색|만화|구성|사진|옮긴이|옮김|역자|번역자|번역가|번역|역|외|등)$/i;
+  const authorRoleAnyRe=/(?:글·그림|글그림|지은이|지음|저자|공저|일러스트레이터|일러스트|원작자|원작|엮은이|엮음|편저|편자|감수|기획|각색|만화|구성|사진|\(\s*(?:저|글|그림)\s*\)|(?:저|글|그림)\s*[:：]|\s+(?:저|글|그림)(?:\s*[,/]|$))/i;
+  const names=[],seen=new Set();
+  for(const rawGrp of s.split(/[;|]+/)){
+    let grp=rawGrp.trim();
+    if(!grp)continue;
+    let grpIsTrans=false;
+    if(transPrefixRe.test(grp)&&!authorRoleAnyRe.test(grp))grpIsTrans=true;
+    else if(transSuffixRe.test(grp)){
+      const without=grp.replace(transSuffixRe,'').trim();
+      if(!authorRoleAnyRe.test(without))grpIsTrans=true;
+    }
+    if(grpIsTrans)continue;
+    while(authorPrefixRe.test(grp))grp=grp.replace(authorPrefixRe,'').trim();
+    while(authorSuffixRe.test(grp))grp=grp.replace(authorSuffixRe,'').trim();
+    let activeTrans=false;
+    for(const rawPart of grp.split(/[,/]+/)){
+      let part=rawPart.trim();
+      if(!part)continue;
+      if(transPrefixRe.test(part)){activeTrans=true;continue;}
+      if(authorPrefixRe.test(part)){
+        activeTrans=false;
+        while(authorPrefixRe.test(part))part=part.replace(authorPrefixRe,'').trim();
+      }else if(transSuffixRe.test(part)){continue;}
+      else if(activeTrans){
+        if(authorSuffixRe.test(part))activeTrans=false;
+        else continue;
+      }
+      while(authorSuffixRe.test(part))part=part.replace(authorSuffixRe,'').trim();
+      part=part
+        .replace(/\(\s*(?:글·그림|글그림|지은이|지음|저자|공저|저|글|그림|일러스트레이터|일러스트|작가|원작자|원작|엮은이|엮음|편저|편자|감수|기획|각색|만화|구성|사진)\s*\)/g,'')
+        .replace(/\s+(?:외|등)$/g,'')
+        .replace(/^[:：,·ㆍ/\-()\s]+|[:：,·ㆍ/\-()\s]+$/g,'')
+        .replace(/\s+/g,' ')
+        .trim();
+      if(!part||pureRoleRe.test(part))continue;
+      part=part.replace(/^(.+?)\s*\(\1\)$/i,'$1').trim();
+      const key=part.toLowerCase().replace(/\s+/g,'');
+      if(seen.has(key))continue;
+      seen.add(key);
+      names.push(part);
+    }
+  }
+  return names.join(', ');
+}
+/* 문학 구분(아동·청소년) 및 주제 분류에 선택된 단어(및 하위 토큰)와 중복되는 키워드 제거 */
 function excludeTopicKeywords(keywords,topics){
-  const excluded=new Set();
+  const excluded=new Set(['아동','청소년','아동문학','청소년문학']);
   (topics||[]).forEach(tp=>{
     excluded.add(norm(tp).toLowerCase());
     tp.split(/[·/\s]+/).forEach(p=>{const n=norm(p).toLowerCase();if(n)excluded.add(n);});
@@ -592,7 +674,7 @@ async function applyAutoBook(index){
   if(merged.isbn)$('f_isbn').value=cleanIsbn(merged.isbn);
   if(merged.title)$('f_title').value=merged.title;
   if(merged.desc)$('f_desc').value=merged.desc;
-  if(merged.author)$('f_author').value=merged.author;
+  if(merged.author)$('f_author').value=cleanAuthorNames(merged.author);
   if(merged.publisher)$('f_pub').value=merged.publisher;
   if(merged.cover)$('f_cover').value=upgradeYes24Cover(merged.cover);
   const storeUrlVal=safeUrl(merged.storeUrl);
@@ -633,14 +715,15 @@ async function saveBook(e){
   e.preventDefault();
   const val=n=>(document.querySelector(`[name=${n}]:checked`)||{}).value||'';
   const old=editingId?find(editingId):null;
+  const selTopics=[...document.querySelectorAll('[name=topic]:checked')].map(i=>i.value);
   const b={
     id:editingId||'b'+Date.now(),
     isbn:cleanIsbn($('f_isbn').value),
     title:$('f_title').value.trim(), desc:$('f_desc').value.trim(),
-    author:$('f_author').value.trim(), publisher:$('f_pub').value.trim(),
+    author:cleanAuthorNames($('f_author').value), publisher:$('f_pub').value.trim(),
     owned:val('owned'), read:val('read')==='1', genre:val('genre'), country:val('country'),
-    topics:[...document.querySelectorAll('[name=topic]:checked')].map(i=>i.value),
-    keywords:$('f_kw').value.split(',').map(s=>s.trim()).filter(Boolean),
+    topics:selTopics,
+    keywords:excludeTopicKeywords($('f_kw').value.split(','),selTopics),
     cover:upgradeYes24Cover($('f_cover').value.trim()),
     storeUrl:$('f_store').value.trim(),
     preview:$('f_preview').value.trim(),
