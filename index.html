@@ -681,12 +681,22 @@ async function applyAutoBook(index){
   const item=autoSearchResults[index];
   if(!item)return;
   let merged={...item};
-  // 제목 검색 결과 선택 시 책 소개가 비어 있고 ISBN이 있으면 YES24 상세정보 1회 보완 조회
-  if(merged.needsDetail&&(merged.isbn13||merged.isbn)&&typeof window.searchBooksViaGas==='function'){
+  // 제목 검색 결과 선택 시 상세 소개가 비어 있거나 AI 키워드 분석이 필요하면 1회 보완 조회
+  if((merged.needsDetail||merged.needsAiKeywords)&&(merged.isbn13||merged.isbn)&&typeof window.searchBooksViaGas==='function'){
     $('as_status').className='as-status';
-    $('as_status').textContent='YES24 상세 책 소개와 키워드를 불러오는 중입니다...';
+    $('as_status').textContent='도서 상세 정보와 키워드를 분석하는 중입니다...';
     try{
-      const detailRes=await window.searchBooksViaGas({mode:'detail',query:merged.isbn13||merged.isbn});
+      const detailRes=await window.searchBooksViaGas({
+        mode:'detail',
+        query:merged.isbn13||merged.isbn,
+        context:{
+          title:merged.title||'',
+          author:cleanAuthorNames(merged.author||''),
+          publisher:merged.publisher||'',
+          subject:merged.subject||'',
+          nlDesc:merged.nlDesc||'',
+        }
+      });
       const detail=detailRes?.items?.[0];
       if(detail){
         if(!merged.desc&&detail.desc)merged.desc=detail.desc;
@@ -696,13 +706,19 @@ async function applyAutoBook(index){
         if(detail.topics?.length){
           merged.topics=[...new Set([...(merged.topics||[]),...detail.topics])];
         }
-        // 상세 소개 기반 키워드가 있으면 보완 키워드를 우선 반영
+        // AI 키워드 분석 결과(또는 캐시)가 있으면 우선 반영하고, 실패 시 상세 규칙 키워드로 보완
         if(detail.keywords?.length){
-          merged.keywords=[...new Set([...(merged.keywords||[]),...detail.keywords])];
+          if(detail.keywordSource==='gemini'||detail.keywordSource==='gemini-cache'){
+            merged.keywords=detail.keywords;
+            merged.keywordSource=detail.keywordSource;
+          }else{
+            merged.keywords=[...new Set([...(merged.keywords||[]),...detail.keywords])];
+            merged.keywordSource=detail.keywordSource||'rule';
+          }
         }
       }
     }catch(err){
-      console.warn('Detail fetch skipped:',err);
+      console.warn('Detail/AI fetch skipped:',err);
     }
   }
   const setRadio=(n,v)=>{if(!v)return;document.querySelectorAll(`[name=${n}]`).forEach(i=>i.checked=i.value===v);};
@@ -723,10 +739,11 @@ async function applyAutoBook(index){
   if(merged.topics?.length)setChecks('topic',merged.topics);
   const selectedTopics=[...document.querySelectorAll('[name=topic]:checked')].map(i=>i.value);
   const cleanKeywords=excludeTopicKeywords(merged.keywords,selectedTopics);
-  if(cleanKeywords.length)$('f_kw').value=cleanKeywords.join(', ');
+  if(cleanKeywords.length)$('f_kw').value=cleanKeywords.slice(0,7).join(', ');
+  const kwNote=merged.keywordSource==='gemini'?' · AI 키워드 분석 적용':merged.keywordSource==='gemini-cache'?' · AI 캐시 적용':' · 규칙 기반 키워드 적용';
   const previewNote=realPreview?'':' · YES24 상품 번호가 없어 미리보기 URL은 비워 두었습니다.';
   $('as_status').className='as-status';
-  $('as_status').textContent=`"${merged.title}" 정보가 아래 폼에 채워졌습니다. 두 URL과 키워드를 확인·수정한 뒤 저장해 주세요.${previewNote} (자동 저장되지 않음)`;
+  $('as_status').textContent=`"${merged.title}" 정보가 아래 폼에 채워졌습니다. 두 URL과 키워드를 확인·수정한 뒤 저장해 주세요.${kwNote}${previewNote} (자동 저장되지 않음)`;
   $('f_title').scrollIntoView({behavior:'smooth',block:'center'});
 }
 
@@ -905,7 +922,7 @@ buildFilters(); buildFormOpts(); go('home');
   const booksRef = collection(db, "books");
 
   // 도서 자동 검색 (Google Apps Script 무료 중계 서버 경유 — CORS preflight 회피를 위해 text/plain 사용)
-  window.searchBooksViaGas = async ({ mode, query }) => {
+  window.searchBooksViaGas = async ({ mode, query, context }) => {
     const endpoint = String(GAS_SEARCH_URL || "").trim();
     if (!endpoint) {
       throw new Error("GAS 웹 앱 URL이 아직 설정되지 않았습니다. gas/DEPLOY_GUIDE.md 안내에 따라 배포 후 GAS_SEARCH_URL을 입력해 주세요.");
@@ -921,13 +938,14 @@ buildFilters(); buildFormOpts(); go('home');
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    const timer = setTimeout(() => controller.abort(), 20000);
     try {
+      const payload = context ? { mode, query, context } : { mode, query };
       const response = await fetch(parsedUrl.toString(), {
         method: "POST",
         redirect: "follow",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ mode, query }),
+        body: JSON.stringify(payload),
         signal: controller.signal
       });
       if (!response.ok) {

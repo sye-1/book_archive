@@ -4,11 +4,14 @@
  * 필수 스크립트 속성 (프로젝트 설정 > 스크립트 속성):
  *   - NL_API_KEY    : 국립중앙도서관 ISBN 서지정보 Open API 인증키
  *   - YES24_API_KEY : YES24 Open API Key (https://apis.yes24.com)
+ * 선택 스크립트 속성 (AI 문맥 키워드 분석 — 무료 구간 전용):
+ *   - GEMINI_API_KEY : Google AI Studio 무료 프로젝트 API Key (미등록 시 규칙 기반 자동 사용)
+ *   - GEMINI_MODEL   : gemini-helium (기본) 또는 gemini-3.5-flash-lite
  *
  * 무료 할당량 보호 설정:
- *   - 분당 요청 제한 : 30회
- *   - 일일 외부 API 요청 제한 : 1,000회 (한국시간 자정 초기화)
- *   - 검색 결과 캐시 : 6시간 (21,600초, CacheService 최대값)
+ *   - 도서 API 분당 요청 제한 : 30회 / 일일 1,000회 (한국시간 자정 초기화)
+ *   - Gemini AI 분당 안전 제한 : 10회 / 일일 250회 (결제 미연결 무료 키 전용, 초과 시 규칙 기반 전환)
+ *   - 검색 결과 및 ISBN별 AI 키워드 캐시 : 6시간 (21,600초, CacheService 최대값)
  *
  * 주의:
  *   - 코드나 GitHub에 실제 API 키를 절대 입력하지 마세요.
@@ -18,13 +21,20 @@
 var CONFIG = {
   NL_SEOJI_URL: 'https://www.nl.go.kr/seoji/SearchApi.do',
   YES24_BASE_URL: 'https://apis.yes24.com/v1',
+  GEMINI_API_URL: 'https://generativelanguage.googleapis.com/v1beta/interactions',
+  GEMINI_MODEL: 'gemini-helium',
+  GEMINI_FREE_MODELS: ['gemini-helium', 'gemini-3.5-flash-lite'],
   RATE_LIMIT_PER_MIN: 30,
   RATE_LIMIT_PER_DAY: 1000,
+  AI_RATE_LIMIT_PER_MIN: 10,
+  AI_RATE_LIMIT_PER_DAY: 250,
   CACHE_TTL_SECONDS: 21600, // 6시간
+  AI_CACHE_TTL_SECONDS: 21600, // 6시간
   TIMEZONE: 'Asia/Seoul',
   MAX_RESULTS: 15,
   MAX_QUERY_LENGTH: 100,
   DAILY_PROP_KEY: 'RATE_LIMIT_DAILY_STATE',
+  AI_DAILY_PROP_KEY: 'AI_RATE_LIMIT_DAILY_STATE',
 };
 
 // 기존 웹앱(index.html)의 분류 체계
@@ -65,6 +75,7 @@ function doPost(e) {
   return handleRequest_({
     mode: body.mode || '',
     query: body.query || '',
+    context: body.context || null,
   });
 }
 
@@ -73,9 +84,55 @@ function testSearchConfig() {
   var props = PropertiesService.getScriptProperties();
   var hasNl = Boolean(props.getProperty('NL_API_KEY'));
   var hasYes24 = Boolean(props.getProperty('YES24_API_KEY'));
+  var hasGemini = Boolean(props.getProperty('GEMINI_API_KEY'));
+  var aiState = getDailyUsageState_(props, CONFIG.AI_DAILY_PROP_KEY);
   Logger.log('NL_API_KEY 등록 여부: ' + hasNl);
   Logger.log('YES24_API_KEY 등록 여부: ' + hasYes24);
-  Logger.log('분당 제한: ' + CONFIG.RATE_LIMIT_PER_MIN + ', 일일 제한: ' + CONFIG.RATE_LIMIT_PER_DAY + ', 캐시(초): ' + CONFIG.CACHE_TTL_SECONDS);
+  Logger.log('GEMINI_API_KEY 등록 여부: ' + hasGemini);
+  Logger.log('활성 Gemini 모델(무료 허용 목록): ' + getGeminiModel_(props));
+  Logger.log('도서 API 제한: 분당 ' + CONFIG.RATE_LIMIT_PER_MIN + ' / 일일 ' + CONFIG.RATE_LIMIT_PER_DAY);
+  Logger.log('AI 안전 제한: 분당 ' + CONFIG.AI_RATE_LIMIT_PER_MIN + ' / 일일 ' + CONFIG.AI_RATE_LIMIT_PER_DAY + ' (오늘 사용: ' + aiState.count + ')');
+}
+
+/* ===== Gemini 무료 모델 상태·연결 확인 (Apps Script 편집기에서 수동 실행) ===== */
+function checkGeminiStatus() {
+  var props = PropertiesService.getScriptProperties();
+  var geminiKey = props.getProperty('GEMINI_API_KEY') || '';
+  var model = getGeminiModel_(props);
+  var aiState = getDailyUsageState_(props, CONFIG.AI_DAILY_PROP_KEY);
+  Logger.log('모델: ' + model + ' / 오늘 AI 호출 수: ' + aiState.count + ' / ' + CONFIG.AI_RATE_LIMIT_PER_DAY);
+  if (!geminiKey) {
+    Logger.log('상태: GEMINI_API_KEY 미등록 (규칙 기반 키워드 추출로 동작 중)');
+    return;
+  }
+  try {
+    var res = UrlFetchApp.fetch(CONFIG.GEMINI_API_URL, {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { 'x-goog-api-key': geminiKey },
+      payload: JSON.stringify({
+        model: model,
+        store: false,
+        input: '응답 확인용입니다. OK 한 단어만 출력하세요.',
+        generation_config: { thinking_level: 'low' },
+      }),
+      muteHttpExceptions: true,
+    });
+    var code = res.getResponseCode();
+    if (code >= 200 && code < 300) {
+      Logger.log('상태: 정상 사용 가능 (HTTP ' + code + ', 모델: ' + model + ')');
+    } else if (code === 429) {
+      Logger.log('상태: 무료 한도 초과 (HTTP 429) — 현재 규칙 기반 추출로 자동 전환됩니다.');
+    } else if (code === 400 || code === 403) {
+      Logger.log('상태: API 키 또는 권한 확인 필요 (HTTP ' + code + ')');
+    } else if (code === 404) {
+      Logger.log('상태: 모델 이름 확인 필요 (HTTP 404, 모델: ' + model + ')');
+    } else {
+      Logger.log('상태: 응답 오류 (HTTP ' + code + ')');
+    }
+  } catch (err) {
+    Logger.log('상태 확인 실패: ' + err);
+  }
 }
 
 /* ===== 메인 요청 처리 ===== */
@@ -84,10 +141,28 @@ function handleRequest_(input) {
     var mode = cleanText_(input.mode).toLowerCase();
     var rawQuery = cleanText_(input.query);
 
+    // 공개 상태 조회: 키 값은 노출하지 않고 Gemini 호출 없이 설정·일일 사용량만 반환
+    if (mode === 'status') {
+      var sProps = PropertiesService.getScriptProperties();
+      var aiState = getDailyUsageState_(sProps, CONFIG.AI_DAILY_PROP_KEY);
+      return jsonResponse_({
+        ok: true,
+        aiConfigured: Boolean(sProps.getProperty('GEMINI_API_KEY')),
+        model: getGeminiModel_(sProps),
+        aiModelAllowlist: CONFIG.GEMINI_FREE_MODELS,
+        aiMinLimit: CONFIG.AI_RATE_LIMIT_PER_MIN,
+        aiDailyUsed: aiState.count,
+        aiDailyLimit: CONFIG.AI_RATE_LIMIT_PER_DAY,
+        aiDailyRemaining: Math.max(0, CONFIG.AI_RATE_LIMIT_PER_DAY - aiState.count),
+        cacheTtlSeconds: CONFIG.AI_CACHE_TTL_SECONDS,
+        billingSafe: true,
+      });
+    }
+
     if (mode !== 'isbn' && mode !== 'title' && mode !== 'detail') {
       return jsonResponse_({
         ok: false,
-        error: '검색 방식(mode)이 올바르지 않습니다. (isbn, title, detail)',
+        error: '검색 방식(mode)이 올바르지 않습니다. (isbn, title, detail, status)',
         code: 'INVALID_MODE',
       });
     }
@@ -148,6 +223,8 @@ function handleRequest_(input) {
     var props = PropertiesService.getScriptProperties();
     var nlKey = props.getProperty('NL_API_KEY') || '';
     var yes24Key = props.getProperty('YES24_API_KEY') || '';
+    var geminiKey = props.getProperty('GEMINI_API_KEY') || '';
+    var geminiModel = getGeminiModel_(props);
 
     if (!nlKey && !yes24Key) {
       return jsonResponse_({
@@ -170,13 +247,27 @@ function handleRequest_(input) {
     // 5) 외부 API 호출
     var result;
     if (mode === 'detail') {
-      result = fetchYes24DetailOnly_(yes24Key, query);
+      result = fetchYes24DetailOnly_(yes24Key, query, input.context);
     } else {
       result = fetchBothApis_({ nlKey: nlKey, yes24Key: yes24Key, mode: mode, query: query });
     }
 
     if (!result.ok) {
       return jsonResponse_(result);
+    }
+
+    // 5-1) Gemini 무료 AI 키워드 분석: 한 권당 1회만 수행 (isbn 상위 1건 / 선택한 detail 1건)
+    if (result.items && result.items.length > 0 && (mode === 'isbn' || mode === 'detail')) {
+      enrichItemKeywordsWithAi_(result.items[0], geminiKey, geminiModel, result.warnings);
+      result.items[0].needsAiKeywords = false;
+      for (var xi = 1; xi < result.items.length; xi++) {
+        delete result.items[xi].analysisText;
+      }
+    } else if (result.items && mode === 'title') {
+      // 제목 검색 목록 캐시 용량 절약을 위해 상세 본문 텍스트는 제외 (선택 시 1회 조회)
+      for (var ti = 0; ti < result.items.length; ti++) {
+        delete result.items[ti].analysisText;
+      }
     }
 
     // 6) 결과 캐시 저장 (CacheService 항목당 최대 100KB 제한 보호)
@@ -222,6 +313,23 @@ function checkMinuteLimit_() {
   }
 }
 
+function getDailyUsageState_(props, propKey) {
+  var today = Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM-dd');
+  var raw = props.getProperty(propKey);
+  var state = { day: today, count: 0 };
+  if (raw) {
+    try {
+      var parsed = JSON.parse(raw);
+      if (parsed && parsed.day === today) {
+        state = { day: today, count: Number(parsed.count || 0) };
+      }
+    } catch (e) {
+      // 초기화
+    }
+  }
+  return state;
+}
+
 function checkAndIncrementDailyLimit_() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) {
@@ -230,19 +338,7 @@ function checkAndIncrementDailyLimit_() {
   try {
     // CacheService 최대 TTL이 6시간이므로, 일일 한도는 ScriptProperties에 KST 날짜와 함께 보관
     var props = PropertiesService.getScriptProperties();
-    var today = Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM-dd');
-    var raw = props.getProperty(CONFIG.DAILY_PROP_KEY);
-    var state = { day: today, count: 0 };
-    if (raw) {
-      try {
-        var parsed = JSON.parse(raw);
-        if (parsed && parsed.day === today) {
-          state = { day: today, count: Number(parsed.count || 0) };
-        }
-      } catch (e) {
-        // 초기화
-      }
-    }
+    var state = getDailyUsageState_(props, CONFIG.DAILY_PROP_KEY);
     if (state.count >= CONFIG.RATE_LIMIT_PER_DAY) {
       return { allowed: false };
     }
@@ -252,6 +348,41 @@ function checkAndIncrementDailyLimit_() {
   } finally {
     lock.releaseLock();
   }
+}
+
+function checkAiRateLimits_() {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) {
+    return { allowed: false, reason: 'busy' };
+  }
+  try {
+    var cache = CacheService.getScriptCache();
+    var minuteBucket = Math.floor(Date.now() / 60000);
+    var minKey = 'ai_rl_min_' + minuteBucket;
+    var minCount = Number(cache.get(minKey) || '0');
+    if (minCount >= CONFIG.AI_RATE_LIMIT_PER_MIN) {
+      return { allowed: false, reason: 'ai_rate_min' };
+    }
+    var props = PropertiesService.getScriptProperties();
+    var dayState = getDailyUsageState_(props, CONFIG.AI_DAILY_PROP_KEY);
+    if (dayState.count >= CONFIG.AI_RATE_LIMIT_PER_DAY) {
+      return { allowed: false, reason: 'ai_rate_day' };
+    }
+    cache.put(minKey, String(minCount + 1), 120);
+    dayState.count += 1;
+    props.setProperty(CONFIG.AI_DAILY_PROP_KEY, JSON.stringify(dayState));
+    return { allowed: true };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getGeminiModel_(props) {
+  var raw = cleanText_((props && props.getProperty('GEMINI_MODEL')) || '');
+  if (raw && CONFIG.GEMINI_FREE_MODELS.indexOf(raw) !== -1) {
+    return raw;
+  }
+  return CONFIG.GEMINI_MODEL;
 }
 
 function makeCacheKey_(mode, query) {
@@ -264,7 +395,7 @@ function makeCacheKey_(mode, query) {
     })
     .join('')
     .slice(0, 40);
-  return 'bs_v4_' + hex;
+  return 'bs_v5_' + hex;
 }
 
 /* ===== 외부 API 병렬 호출 (UrlFetchApp.fetchAll) ===== */
@@ -367,8 +498,29 @@ function fetchBothApis_(opts) {
   };
 }
 
-function fetchYes24DetailOnly_(yes24Key, isbn13) {
+function fetchYes24DetailOnly_(yes24Key, isbn13, context) {
+  var ctx = context && typeof context === 'object' ? context : {};
+  var nlStub = (ctx.subject || ctx.nlDesc || ctx.title) ? {
+    source: 'nl',
+    isbn: isbn13,
+    isbn13: isbn13,
+    title: cleanText_(ctx.title).slice(0, 200),
+    author: cleanAuthorNames_(ctx.author).slice(0, 200),
+    publisher: cleanText_(ctx.publisher).slice(0, 120),
+    subject: cleanText_(ctx.subject).slice(0, 300),
+    desc: cleanText_(ctx.nlDesc).slice(0, 1200),
+    kdc: '',
+    eaAddCode: '',
+  } : null;
+
   if (!yes24Key) {
+    if (nlStub) {
+      return {
+        ok: true,
+        items: [mergeRecords_(nlStub, null)],
+        warnings: ['YES24 API 키가 없어 상세 소개를 생략했습니다.'],
+      };
+    }
     return { ok: true, items: [], warnings: ['YES24 API 키가 없어 상세 소개를 생략했습니다.'] };
   }
   var res = UrlFetchApp.fetch(buildYes24Url_('detail', isbn13), {
@@ -384,23 +536,23 @@ function fetchYes24DetailOnly_(yes24Key, isbn13) {
   if (code < 200 || code >= 300) {
     return {
       ok: true,
-      items: [],
+      items: nlStub ? [mergeRecords_(nlStub, null)] : [],
       warnings: ['YES24 상세 소개를 불러오지 못했습니다. 기본 정보만 채워집니다.'],
     };
   }
   try {
     var parsed = parseYes24Response_(JSON.parse(res.getContentText('UTF-8')));
     if (!parsed.ok || !parsed.items.length) {
-      return { ok: true, items: [], warnings: [] };
+      return { ok: true, items: nlStub ? [mergeRecords_(nlStub, null)] : [], warnings: [] };
     }
     return {
       ok: true,
-      items: [mergeRecords_(null, parsed.items[0])],
+      items: [mergeRecords_(nlStub, parsed.items[0])],
       warnings: [],
     };
   } catch (err) {
     Logger.log('YES24 detail parse error: ' + err);
-    return { ok: true, items: [], warnings: [] };
+    return { ok: true, items: nlStub ? [mergeRecords_(nlStub, null)] : [], warnings: [] };
   }
 }
 
@@ -549,9 +701,14 @@ function mergeRecords_(nl, y24) {
     country: taxonomy.country,
     topics: taxonomy.topics,
     keywords: taxonomy.keywords,
+    keywordSource: 'rule',
+    subject: nl ? cleanText_(nl.subject).slice(0, 300) : '',
+    nlDesc: nl ? cleanText_(nl.desc).slice(0, 1200) : '',
+    analysisText: yes24Text.slice(0, 2600),
     publishDate: (nl && nl.publishDate) || (y24 && y24.publishDate) || '',
     sources: sources,
     needsDetail: Boolean(y24 && !y24.desc && (y24.isbn13 || isbn)),
+    needsAiKeywords: Boolean(isbn),
   };
 }
 
@@ -595,6 +752,267 @@ function mergeResults_(nlList, y24List) {
   });
 
   return merged.slice(0, CONFIG.MAX_RESULTS);
+}
+
+/* ===== Gemini 무료 AI 문맥 키워드 분석 (실패/한도 초과 시 규칙 기반 자동 전환) ===== */
+function enrichItemKeywordsWithAi_(item, geminiKey, geminiModel, warnings) {
+  if (!item) return item;
+  item.needsAiKeywords = false;
+  var isbnKey = normalizeIsbn13_(item.isbn13 || item.isbn || '');
+  var cacheKey = isbnKey ? 'ai_kw_v1_' + isbnKey : '';
+  var cache = CacheService.getScriptCache();
+
+  // 1) 동일 ISBN의 AI 분석 결과 캐시 우선 확인 (중복 호출 방지)
+  if (cacheKey) {
+    var cachedKw = cache.get(cacheKey);
+    if (cachedKw) {
+      try {
+        var parsedKw = JSON.parse(cachedKw);
+        var cleanCached = sanitizeAiKeywords_(parsedKw, item);
+        if (cleanCached.length > 0) {
+          item.keywords = cleanCached;
+          item.keywordSource = 'gemini-cache';
+          item.needsAiKeywords = false;
+          delete item.analysisText;
+          delete item.nlDesc;
+          return item;
+        }
+      } catch (e) {
+        // 캐시 파싱 실패 시 재조회
+      }
+    }
+  }
+
+  // 2) 키 미등록 시 즉시 규칙 기반 유지
+  if (!geminiKey) {
+    item.keywordSource = 'rule';
+    delete item.analysisText;
+    delete item.nlDesc;
+    return item;
+  }
+
+  // 3) 분석 가능한 본문·주제 텍스트가 전혀 없으면 호출 생략
+  var hasText = Boolean(cleanText_(item.analysisText) || cleanText_(item.desc) || cleanText_(item.nlDesc) || cleanText_(item.subject));
+  if (!hasText) {
+    item.keywordSource = 'rule';
+    delete item.analysisText;
+    delete item.nlDesc;
+    return item;
+  }
+
+  // 4) AI 안전 한도 확인 (분당 10회 / 일일 250회)
+  var aiLimit = checkAiRateLimits_();
+  if (!aiLimit.allowed) {
+    if (Array.isArray(warnings)) {
+      warnings.push('AI 무료 사용 한도에 도달하여 규칙 기반 키워드로 대체했습니다.');
+    }
+    item.keywordSource = 'rule';
+    delete item.analysisText;
+    delete item.nlDesc;
+    return item;
+  }
+
+  // 5) Gemini API 호출
+  var aiRes = analyzeKeywordsWithGemini_(item, geminiKey, geminiModel);
+  if (aiRes.ok && aiRes.keywords.length > 0) {
+    item.keywords = aiRes.keywords;
+    item.keywordSource = 'gemini';
+    item.needsAiKeywords = false;
+    if (cacheKey) {
+      try {
+        cache.put(cacheKey, JSON.stringify(aiRes.keywords), CONFIG.AI_CACHE_TTL_SECONDS);
+      } catch (cacheErr) {
+        Logger.log('AI keyword cache skipped: ' + cacheErr);
+      }
+    }
+  } else {
+    item.keywordSource = 'rule';
+    if (Array.isArray(warnings) && aiRes.reason === 'quota') {
+      warnings.push('Gemini 무료 한도를 초과하여 규칙 기반 키워드로 대체했습니다.');
+    }
+  }
+
+  delete item.analysisText;
+  delete item.nlDesc;
+  return item;
+}
+
+function buildGeminiKeywordPrompt_(item) {
+  var yes24Text = cleanText_(item.analysisText || item.desc || '');
+  var nlDesc = cleanText_(item.nlDesc || '');
+  var subject = cleanText_(item.subject || '');
+  var useNlDesc = nlDesc && (!yes24Text || yes24Text.length < 120) && yes24Text.indexOf(nlDesc) === -1;
+
+  var lines = [
+    '[도서 정보]',
+    '제목: ' + cleanText_(item.title || ''),
+    '저자(제외 대상): ' + cleanText_(item.author || ''),
+    '출판사(제외 대상): ' + cleanText_(item.publisher || ''),
+    '문학 구분(제외 대상): ' + (cleanText_(item.genre || '') || '미정'),
+    '선택된 주제 분류(제외 대상): ' + ((item.topics && item.topics.length) ? item.topics.join(', ') : '없음'),
+    '국립중앙도서관 SUBJECT: ' + (subject || '없음'),
+    '',
+    '[YES24 책 소개·요약·목차]',
+    yes24Text ? yes24Text.slice(0, 2400) : '없음',
+  ];
+  if (useNlDesc) {
+    lines.push('');
+    lines.push('[국립중앙도서관 책 소개 (보완 자료)]');
+    lines.push(nlDesc.slice(0, 1200));
+  }
+  return lines.join('\n');
+}
+
+function analyzeKeywordsWithGemini_(item, geminiKey, model) {
+  var systemInstruction = [
+    '당신은 대한민국 학교·공공 도서관의 전문 사서입니다.',
+    '제공된 도서 정보(국립중앙도서관 SUBJECT, YES24 책 소개·요약·목차, 필요 시 국립중앙도서관 책 소개)만 근거로 도서관 검색에 적합한 핵심 키워드를 최대 7개 추출하세요.',
+    '',
+    '[분석 영역]',
+    '1. 핵심 사건 및 소재 (예: 살인사건, 실종, 전쟁, 시간여행, 동물구조)',
+    '2. 핵심 주제 및 가치 (예: 우정, 가족, 성장, 자유, 평등, 책임, 존중)',
+    '3. 인물 및 관계 (예: 친구, 부모, 형제, 이웃)',
+    '4. 갈등 및 사회적 문제 (예: 편견, 소문, 마녀사냥, 차별, 학교폭력)',
+    '5. 핵심 개념 (예: 진실, 신뢰, 기억, 증언, 정체성)',
+    '',
+    '[작성 규칙]',
+    '- 최종 키워드는 최대 7개, 개별 단어 또는 짧은 명사형 표현으로 작성하세요.',
+    '- "우정과 연대" 대신 "우정", "연대"처럼 분리하세요. "트라우마와 치유" 대신 "트라우마", "치유"로 분리하세요.',
+    '- 책의 실제 내용으로 뒷받침되는 개념만 사용하고, 추측·과장하지 마세요.',
+    '- 작가명, 등장인물 고유 이름, 출판사명, 상 이름, "아동", "청소년", 선택된 주제 분류 단어, 홍보 상투어, 일반 명사는 제외하세요.',
+    '- 의미가 비슷한 키워드는 중복하지 마세요.',
+    '- 출력 전 각 후보가 사건·주제·갈등·인물 관계·도서관 검색 적합성을 충족하는지 스스로 검토하세요.',
+  ].join('\n');
+
+  var payload = {
+    model: model || CONFIG.GEMINI_MODEL,
+    store: false,
+    system_instruction: systemInstruction,
+    input: buildGeminiKeywordPrompt_(item),
+    generation_config: { thinking_level: 'low' },
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          keywords: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          reviewed: {
+            type: 'boolean',
+          },
+        },
+        required: ['keywords'],
+      },
+    },
+  };
+
+  try {
+    var res = UrlFetchApp.fetch(CONFIG.GEMINI_API_URL, {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { 'x-goog-api-key': geminiKey },
+      payload: JSON.stringify(payload),
+      muteHttpExceptions: true,
+    });
+    var code = res.getResponseCode();
+    if (code === 429) {
+      Logger.log('Gemini quota exceeded (HTTP 429)');
+      return { ok: false, keywords: [], reason: 'quota' };
+    }
+    if (code < 200 || code >= 300) {
+      Logger.log('Gemini HTTP error: ' + code);
+      return { ok: false, keywords: [], reason: 'http_' + code };
+    }
+
+    var body = JSON.parse(res.getContentText('UTF-8'));
+    var rawText = extractGeminiOutputText_(body);
+    if (!rawText) {
+      return { ok: false, keywords: [], reason: 'empty' };
+    }
+    var stripped = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    var parsed = JSON.parse(stripped);
+    var arr = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.keywords) ? parsed.keywords : []);
+    var cleaned = sanitizeAiKeywords_(arr, item);
+    if (!cleaned.length) {
+      return { ok: false, keywords: [], reason: 'filtered_empty' };
+    }
+    return { ok: true, keywords: cleaned, reason: 'ok' };
+  } catch (err) {
+    Logger.log('Gemini call error: ' + err);
+    return { ok: false, keywords: [], reason: 'exception' };
+  }
+}
+
+function extractGeminiOutputText_(body) {
+  if (!body) return '';
+  if (typeof body.output_text === 'string' && body.output_text.trim()) {
+    return body.output_text.trim();
+  }
+  if (Array.isArray(body.steps)) {
+    for (var i = body.steps.length - 1; i >= 0; i--) {
+      var step = body.steps[i];
+      if (step && step.type === 'model_output' && Array.isArray(step.content)) {
+        var texts = [];
+        for (var j = 0; j < step.content.length; j++) {
+          var part = step.content[j];
+          if (part && part.type === 'text' && part.text) texts.push(part.text);
+        }
+        if (texts.length) return texts.join('').trim();
+      }
+    }
+  }
+  return '';
+}
+
+function sanitizeAiKeywords_(rawList, item) {
+  if (!Array.isArray(rawList)) return [];
+  var excluded = { '아동': true, '청소년': true, '아동문학': true, '청소년문학': true };
+  var topicsList = (item && Array.isArray(item.topics)) ? item.topics : [];
+  for (var t = 0; t < topicsList.length; t++) {
+    var tp = topicsList[t];
+    var tpParts = tp.split(/[·/\s]+/).concat([tp]);
+    for (var p = 0; p < tpParts.length; p++) {
+      var nt = normalizeKeyText_(tpParts[p]);
+      if (nt) excluded[nt] = true;
+    }
+  }
+  var metaRaw = ((item && item.author) || '') + ' ' + ((item && item.publisher) || '');
+  metaRaw.split(/[\s:,;·/()[\]]+/).forEach(function (tok) {
+    var nm = normalizeKeyText_(tok);
+    if (nm && nm.length >= 2) excluded[nm] = true;
+  });
+
+  var out = [];
+  var seenNorms = [];
+  for (var i = 0; i < rawList.length && out.length < 7; i++) {
+    var raw = cleanText_(rawList[i]);
+    if (!raw) continue;
+    // 혹시라도 남은 "우정과 연대", "트라우마와 치유" 같은 복합 표현을 개별 명사로 분리
+    var parts = raw.split(/\s*[,/·]\s*|\s*(?:및|그리고)\s*|(?<=.{2,})(?:과|와)\s+/);
+    for (var k = 0; k < parts.length && out.length < 7; k++) {
+      var kw = cleanText_(parts[k])
+        .replace(/^#/, '')
+        .replace(/^[,.;:!?'"“”‘’()[\]·]+|[,.;:!?'"“”‘’()[\]·]+$/g, '')
+        .replace(/\s+/g, '');
+      var norm = normalizeKeyText_(kw);
+      if (!norm || norm.length < 2 || norm.length > 10) continue;
+      if (excluded[norm]) continue;
+      var dup = false;
+      for (var r = 0; r < seenNorms.length; r++) {
+        if (norm === seenNorms[r] || norm.indexOf(seenNorms[r]) !== -1 || seenNorms[r].indexOf(norm) !== -1) {
+          dup = true;
+          break;
+        }
+      }
+      if (dup) continue;
+      seenNorms.push(norm);
+      out.push(kw);
+    }
+  }
+  return out;
 }
 
 /* ===== 기존 웹앱 분류 체계 매핑 + 내용 근거 키워드 추출 ===== */
