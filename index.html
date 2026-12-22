@@ -93,6 +93,8 @@
   .btn{padding:12px 24px;border-radius:30px;border:2px solid var(--point);background:var(--point);color:#fff;font-size:15px;margin-right:8px;margin-bottom:8px}
   .btn.line{background:none;color:var(--point)}
   .btn.danger{border-color:#b54a3a;background:none;color:#b54a3a}
+  .store-ico{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;border:1px solid var(--line);background:none;color:var(--sub);font-size:14px;vertical-align:middle;margin:0 4px 8px 0}
+  .store-ico:hover{color:var(--point);border-color:var(--point2)}
 
   /* ===== 자료 추가 입력 ===== */
   form{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:34px;max-width:800px}
@@ -250,8 +252,8 @@
       <div class="field"><label>표지 이미지 URL</label><input type="url" id="f_cover" placeholder="온라인 서점 표지 이미지 주소"></div>
       <div class="field"><label>온라인 서점 도서 페이지 URL</label><input type="url" id="f_store" placeholder="자동 검색 시 YES24 상품 페이지 주소가 입력됩니다">
         <div class="hint">홈 화면의 '미리보기 등록 도서' 조건과는 별도로 저장됩니다.</div></div>
-      <div class="field"><label>온라인 서점 미리보기 URL</label><input type="url" id="f_preview" placeholder="실제 미리보기 주소가 있을 때만 직접 입력하세요">
-        <div class="hint">YES24 API는 별도 미리보기 URL을 제공하지 않아 자동 입력하지 않습니다. 기존 등록 도서의 미리보기 URL은 유지됩니다.</div></div>
+      <div class="field"><label>온라인 서점 미리보기 URL</label><input type="url" id="f_preview" placeholder="자동 검색 시 YES24 미리보기 뷰어 주소가 입력됩니다">
+        <div class="hint">YES24 상품 번호를 이용해 미리보기 주소(Product/Viewer/Preview/번호)를 자동 입력하며, 직접 수정할 수 있습니다.</div></div>
       <div class="field"><label>본문 PDF 파일</label><input type="file" id="f_pdf" accept="application/pdf">
         <div class="hint" id="pdfHint"></div></div>
       <button class="btn" type="submit" id="submitBtn">추가하기</button>
@@ -436,7 +438,7 @@ function openBook(id){
       </dl>
       ${b.hasPdf?`<button class="btn" onclick="viewPdf('${b.id}')">📄 본문보기 (PDF)</button>`:''}
       ${previewUrl?`<button class="btn ${b.hasPdf?'line':''}" onclick="openExt('${esc(b.id)}','preview')">🔗 ${b.hasPdf?'미리보기':'본문보기 (미리보기)'}</button>`:''}
-      ${storeUrl?`<button class="btn line" onclick="openExt('${esc(b.id)}','storeUrl')">🛒 ${isYes24?'YES24 도서 페이지':'온라인 서점 페이지'}</button>`:''}
+      ${storeUrl?`<button class="store-ico" title="${isYes24?'YES24 도서 페이지 열기':'온라인 서점 페이지 열기'}" aria-label="${isYes24?'YES24 도서 페이지 열기':'온라인 서점 페이지 열기'}" onclick="openExt('${esc(b.id)}','storeUrl')">↗</button>`:''}
       ${!b.hasPdf&&!previewUrl&&!storeUrl?'<p class="hint" style="margin-bottom:10px">등록된 본문이나 미리보기가 없습니다.</p>':''}
       ${isYes24?'<p class="hint" style="margin-bottom:10px">도서 정보 일부 제공: YES24</p>':''}
       <br><button class="btn line" onclick="openEdit('${b.id}')">✏️ 책 정보 편집</button>
@@ -548,6 +550,15 @@ function excludeTopicKeywords(keywords,topics){
     return true;
   });
 }
+function yes24PreviewFromStore(storeUrl){
+  const u=safeUrl(storeUrl);
+  const m=u.match(/^https?:\/\/(?:www\.)?yes24\.com\/product\/goods\/(\d+)/i);
+  return m?`https://www.yes24.com/Product/Viewer/Preview/${m[1]}`:'';
+}
+function upgradeYes24Cover(url){
+  const u=safeUrl(url);
+  return /^https:\/\/image\.yes24\.com\/goods\/\d+\/L$/i.test(u)?u.replace(/\/L$/i,'/XL'):u;
+}
 async function applyAutoBook(index){
   const item=autoSearchResults[index];
   if(!item)return;
@@ -563,7 +574,6 @@ async function applyAutoBook(index){
         if(!merged.desc&&detail.desc)merged.desc=detail.desc;
         if(!merged.cover&&detail.cover)merged.cover=detail.cover;
         if(!merged.storeUrl&&detail.storeUrl)merged.storeUrl=detail.storeUrl;
-        // 실제 미리보기 URL이 제공될 때만 채움 (storeUrl로 대체 금지)
         if(!merged.preview&&detail.preview)merged.preview=detail.preview;
         if(detail.topics?.length){
           merged.topics=[...new Set([...(merged.topics||[]),...detail.topics])];
@@ -584,10 +594,11 @@ async function applyAutoBook(index){
   if(merged.desc)$('f_desc').value=merged.desc;
   if(merged.author)$('f_author').value=merged.author;
   if(merged.publisher)$('f_pub').value=merged.publisher;
-  if(merged.cover)$('f_cover').value=safeUrl(merged.cover);
-  if(merged.storeUrl)$('f_store').value=safeUrl(merged.storeUrl);
-  // 실제 미리보기 URL이 있을 때만 입력 (YES24 상품 상세 URL을 preview에 복사하지 않음)
-  const realPreview=safeUrl(merged.preview);
+  if(merged.cover)$('f_cover').value=upgradeYes24Cover(merged.cover);
+  const storeUrlVal=safeUrl(merged.storeUrl);
+  if(storeUrlVal)$('f_store').value=storeUrlVal;
+  // YES24 preview URL 우선 사용, GAS 재배포 전에는 storeUrl의 상품 번호로 규칙 생성
+  const realPreview=safeUrl(merged.preview)||yes24PreviewFromStore(storeUrlVal);
   if(realPreview)$('f_preview').value=realPreview;
   if(merged.genre)setRadio('genre',merged.genre);
   if(merged.country)setRadio('country',merged.country);
@@ -595,7 +606,7 @@ async function applyAutoBook(index){
   const selectedTopics=[...document.querySelectorAll('[name=topic]:checked')].map(i=>i.value);
   const cleanKeywords=excludeTopicKeywords(merged.keywords,selectedTopics);
   if(cleanKeywords.length)$('f_kw').value=cleanKeywords.join(', ');
-  const previewNote=realPreview?'':' · 미리보기 URL은 API에서 제공되지 않아 비워 두었습니다.';
+  const previewNote=realPreview?'':' · YES24 상품 번호가 없어 미리보기 URL은 비워 두었습니다.';
   $('as_status').className='as-status';
   $('as_status').textContent=`"${merged.title}" 정보가 아래 폼에 채워졌습니다. 두 URL과 키워드를 확인·수정한 뒤 저장해 주세요.${previewNote} (자동 저장되지 않음)`;
   $('f_title').scrollIntoView({behavior:'smooth',block:'center'});
@@ -630,7 +641,7 @@ async function saveBook(e){
     owned:val('owned'), read:val('read')==='1', genre:val('genre'), country:val('country'),
     topics:[...document.querySelectorAll('[name=topic]:checked')].map(i=>i.value),
     keywords:$('f_kw').value.split(',').map(s=>s.trim()).filter(Boolean),
-    cover:$('f_cover').value.trim(),
+    cover:upgradeYes24Cover($('f_cover').value.trim()),
     storeUrl:$('f_store').value.trim(),
     preview:$('f_preview').value.trim(),
     hasPdf:old?old.hasPdf:false

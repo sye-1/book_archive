@@ -490,8 +490,8 @@ function parseYes24Response_(body) {
         // 키워드 분석 전용 원본 텍스트 (홍보용 desc와 별도로 요약·목차까지 참고)
         analysisText: [intro, summary, toc].filter(Boolean).join(' '),
         cover: upgradeYes24Cover_(safeHttpUrl_(item.cover)),
-        // YES24 Open API v1은 상품 상세(link)와 제휴(addOnLink)만 제공하며, 별도 도서 미리보기 URL은 제공하지 않음
-        preview: '',
+        // YES24 본문(상품 상세) URL의 뒤 숫자(itemId)로 미리보기 뷰어 URL 생성 (storeUrl과 별도 보관)
+        preview: buildYes24PreviewUrl_(item.itemId, safeHttpUrl_(item.link)),
         storeUrl: safeHttpUrl_(item.link),
         publishDate: cleanText_(item.publishDate),
       };
@@ -900,6 +900,15 @@ function upgradeYes24Cover_(url) {
     return url.replace(/\/L$/i, '/XL');
   }
   return url;
+}
+
+function buildYes24PreviewUrl_(itemId, storeUrl) {
+  var id = String(itemId || '').trim();
+  if (!/^\d+$/.test(id) && storeUrl) {
+    var m = String(storeUrl).match(/^https?:\/\/(?:www\.)?yes24\.com\/product\/goods\/(\d+)/i);
+    if (m) id = m[1];
+  }
+  return /^\d+$/.test(id) ? 'https://www.yes24.com/Product/Viewer/Preview/' + id : '';
 }
 
 function cleanIsbnDigits_(value) {
