@@ -59,8 +59,8 @@
     border-radius:4px 10px 10px 4px;  padding:0px 0px 0px 8px;   /* 왼쪽 8px은 책등이라 그만큼 더 줌 */
      box-shadow:0 10px 20px rgba(0,0,0,.12);
     display:flex;align-items:center;justify-content:center;overflow:hidden}
-  /* 표지 비율을 유지하고 잘리지 않게 표시 */
-  .book img{max-width:100%;max-height:100%;object-fit:contain;box-shadow:2px 2px 6px rgba(0,0,0,.25)}
+  /* 표지 비율을 유지하고 잘리지 않게 표시 (작은 원본 이미지도 동일 크기로 맞춤) */
+  .book img{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;filter:drop-shadow(2px 2px 5px rgba(0,0,0,.25))}
   .book .noimg{color:var(--sub);font-size:14px;text-align:center}
   .card h3{font-size:20px;margin-top:10px}
   .card .desc{font-size:13px;color:var(--sub);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -130,12 +130,32 @@
   /* 책 검색 화면에서는 한 줄 설명 숨기기 */
   #search .card .desc{display:none}
 
+  /* ===== 도서 자동 검색 ===== */
+  .auto-search{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:24px 34px;max-width:800px;margin-bottom:24px}
+  .auto-search h3{font-size:20px;margin-bottom:4px;color:var(--point)}
+  .as-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}
+  .as-row select{padding:11px 14px;border:1px solid var(--line);border-radius:8px;font-size:15px;background:var(--paper);color:var(--ink)}
+  .as-row input[type=text]{flex:1;min-width:200px;padding:11px 14px;border:1px solid var(--line);border-radius:8px;font-size:15px}
+  .as-row .btn{margin:0}
+  .as-status{font-size:14px;margin-top:10px;color:var(--sub)}
+  .as-status.err{color:#b54a3a}
+  .as-results{margin-top:14px;display:flex;flex-direction:column;gap:10px}
+  .as-item{display:flex;gap:14px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:12px 14px;cursor:pointer;transition:border-color .15s,background .15s}
+  .as-item:hover{border-color:var(--point2);background:#fafbf8}
+  .as-thumb{width:56px;height:76px;object-fit:contain;background:#e5e9df;border-radius:4px;flex-shrink:0}
+  .as-info{flex:1;min-width:0}
+  .as-info strong{display:block;font-size:16px;color:var(--ink)}
+  .as-info .as-meta{font-size:13px;color:var(--sub);margin-top:2px}
+  .as-src{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;border:1px solid var(--line);color:var(--point);margin:6px 4px 0 0;background:#f4f7f2}
+  .as-attr{font-size:12px;color:var(--sub);margin-top:10px}
+
   /* ===== 휴대폰 화면 ===== */
   @media(max-width:760px){
     header{padding:14px 16px;flex-direction:column;gap:8px} nav button{margin:0 10px}
     .detail{grid-template-columns:1fr;padding:22px}
     #homeGrid{width:auto;margin-left:0;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
     #search .grid{width:auto;margin-left:0;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+    .auto-search{padding:20px}
   }
   
 </style>
@@ -193,7 +213,25 @@
   <section id="add" class="view">
     <div class="eyebrow">add a book</div>
     <h2 id="formTitle" style="font-size:32px;margin:6px 0 24px">새책 추가하기</h2>
+    <!-- ===== 도서 정보 자동 검색 (Google Apps Script 무료 중계 연동) ===== -->
+    <div class="auto-search" id="autoSearchBox">
+      <h3>🔎 도서 정보 자동 검색</h3>
+      <p class="hint">ISBN(우선) 또는 책 제목으로 국립중앙도서관·YES24 도서 정보를 찾아 아래 폼에 자동으로 채웁니다. 검색에 실패해도 직접 입력할 수 있어요.</p>
+      <div class="as-row">
+        <select id="as_mode" aria-label="검색 방식">
+          <option value="isbn" selected>ISBN 검색</option>
+          <option value="title">제목 검색</option>
+        </select>
+        <input type="text" id="as_query" placeholder="예: 9788936434120 또는 책 제목" onkeydown="if(event.key==='Enter'){event.preventDefault();runAutoSearch();}">
+        <button class="btn" type="button" id="as_btn" onclick="runAutoSearch()">검색</button>
+      </div>
+      <div class="as-status" id="as_status"></div>
+      <div class="as-results" id="as_results"></div>
+      <div class="as-attr">도서 정보 제공: 국립중앙도서관 Open API · YES24 Open API</div>
+    </div>
     <form id="bookForm" onsubmit="saveBook(event)">
+      <div class="field"><label>ISBN</label><input type="text" id="f_isbn" placeholder="예: 9788936434120 (선택 입력)">
+        <div class="hint">하이픈(-) 없이 10자리 또는 13자리 숫자로 저장됩니다.</div></div>
       <div class="field"><label>책 제목 *</label><input type="text" id="f_title" required></div>
       <div class="field"><label>책 소개 한 줄</label><input type="text" id="f_desc"></div>
       <div class="field"><label>작가</label><input type="text" id="f_author"></div>
@@ -210,7 +248,10 @@
       <div class="field"><label>키워드</label><input type="text" id="f_kw" placeholder="예: 우정, 성장, 가족">
         <div class="hint">쉼표(,)로 구분해 입력하세요.</div></div>
       <div class="field"><label>표지 이미지 URL</label><input type="url" id="f_cover" placeholder="온라인 서점 표지 이미지 주소"></div>
-      <div class="field"><label>온라인 서점 미리보기 URL</label><input type="url" id="f_preview"></div>
+      <div class="field"><label>온라인 서점 도서 페이지 URL</label><input type="url" id="f_store" placeholder="자동 검색 시 YES24 상품 페이지 주소가 입력됩니다">
+        <div class="hint">홈 화면의 '미리보기 등록 도서' 조건과는 별도로 저장됩니다.</div></div>
+      <div class="field"><label>온라인 서점 미리보기 URL</label><input type="url" id="f_preview" placeholder="실제 미리보기 주소가 있을 때만 직접 입력하세요">
+        <div class="hint">YES24 API는 별도 미리보기 URL을 제공하지 않아 자동 입력하지 않습니다. 기존 등록 도서의 미리보기 URL은 유지됩니다.</div></div>
       <div class="field"><label>본문 PDF 파일</label><input type="file" id="f_pdf" accept="application/pdf">
         <div class="hint" id="pdfHint"></div></div>
       <button class="btn" type="submit" id="submitBtn">추가하기</button>
@@ -219,7 +260,7 @@
     <!-- ===== 여러 권 한번에 추가 ===== -->
     <div class="bulk" id="bulkBox">
       <h3>📚 여러 권 한번에 추가하기</h3>
-      <p class="hint">엑셀 표를 복사해 아래에 붙여넣거나 CSV 파일을 불러오세요. 열 순서: 제목, 소개, 작가, 출판사, 소장 여부, 독서 여부, 문학 구분, 국가 구분, 주제 분류, 키워드, 표지 URL, 미리보기 URL</p>
+      <p class="hint">엑셀 표를 복사해 아래에 붙여넣거나 CSV 파일을 불러오세요. 열 순서: 제목, 소개, 작가, 출판사, 소장 여부, 독서 여부, 문학 구분, 국가 구분, 주제 분류, 키워드, 표지 URL, 미리보기 URL, ISBN (기존 12열 양식도 호환됩니다)</p>
       <p class="hint">주제 분류와 키워드가 여러 개면 / 로 구분하세요. (예: 우정/성장)</p>
       <br>
       <button class="btn line" type="button" onclick="downloadTemplate()">📥 입력 양식(CSV) 받기</button>
@@ -266,6 +307,8 @@ async function delPdf(id){const d=await db();d.transaction('pdfs','readwrite').o
 /* ===== 공통 도구 ===== */
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const safeUrl=u=>{try{const p=new URL(String(u||'').trim());return(p.protocol==='https:'||p.protocol==='http:')?p.toString():'';}catch{return'';}};
+const cleanIsbn=s=>String(s||'').toUpperCase().replace(/[^0-9X]/g,'');
 const find=id=>books.find(b=>b.id===id);
 
 /* 화면 전환 + 방문 기록 남기기 */
@@ -284,10 +327,23 @@ function go(v,fromHistory){
 /* 브라우저 뒤로가기·앞으로가기를 누르면 사이트 안에서 이전 화면으로 이동 */
 window.addEventListener('popstate',e=>go(e.state?e.state.v:'home',true));
 
-/* 책 모양 표지 HTML (이미지가 없거나 깨지면 제목 표시) */
+/* 책 모양 표지 HTML (YES24 /XL 실패 시 /L로 1회 폴백, 이후 깨지면 제목 표시) */
+function onCoverErr(img){
+  const src=img.getAttribute('src')||'';
+  if(!img.dataset.xlFallback&&/^https:\/\/image\.yes24\.com\/goods\/\d+\/XL$/i.test(src)){
+    img.dataset.xlFallback='1';
+    img.src=src.replace(/\/XL$/i,'/L');
+    return;
+  }
+  const t=img.getAttribute('alt')||'';
+  const div=document.createElement('div');
+  div.className='noimg';
+  div.textContent=t;
+  img.replaceWith(div);
+}
 function cover(b){
-  return `<div class="book">${b.cover
-    ?`<img src="${esc(b.cover)}" alt="${esc(b.title)}" onerror="this.outerHTML='<div class=noimg>${esc(b.title)}</div>'">`
+  return `<div class="book">${safeUrl(b.cover)
+    ?`<img src="${esc(safeUrl(b.cover))}" alt="${esc(b.title)}" onerror="onCoverErr(this)">`
     :`<div class="noimg">${esc(b.title)}<br>(표지 없음)</div>`}</div>`;
 }
 
@@ -345,11 +401,11 @@ function renderSearch(){
   const chk=k=>[...document.querySelectorAll(`#filters input[data-k=${k}]:checked`)].map(i=>i.value);
   const g=chk('genre'),c=chk('country'),t=chk('topics');
   const list=books.filter(b=>{
-    const text=[b.title,b.author,b.publisher,...b.keywords].join(' ').toLowerCase();
+    const text=[b.title,b.author,b.publisher,b.isbn||'',...(b.keywords||[])].join(' ').toLowerCase();
     return (!q||text.includes(q))
       &&(!g.length||g.includes(b.genre))
       &&(!c.length||c.includes(b.country))
-      &&(!t.length||t.some(x=>b.topics.includes(x)));   // 같은 그룹 안에서는 하나라도 맞으면 표시
+      &&(!t.length||t.some(x=>(b.topics||[]).includes(x)));   // 같은 그룹 안에서는 하나라도 맞으면 표시
   });
   fill('searchGrid',list,'조건에 맞는 책이 없어요.');
 }
@@ -358,6 +414,9 @@ function renderSearch(){
 function openBook(id){
   const b=find(id); if(!b)return go('home');
   const tag=(field,v)=>v?`<button class="tag" onclick="collect('${field}','${esc(v).replace(/'/g,"\\'")}')">${esc(v)}</button>`:'-';
+  const previewUrl=safeUrl(b.preview);
+  const storeUrl=safeUrl(b.storeUrl);
+  const isYes24=(()=>{try{const h=new URL(storeUrl).hostname.toLowerCase();return h==='yes24.com'||h.endsWith('.yes24.com');}catch{return false;}})();
   $('detail').innerHTML=`<div class="eyebrow" style="margin-bottom:14px">open book / 책 정보</div>
   <div class="detail">
     <div>${cover(b)}</div>
@@ -365,22 +424,31 @@ function openBook(id){
       <h2>${esc(b.title)}</h2>
       <p class="ddesc">${esc(b.desc)}</p>
       <dl class="info">
+        ${b.isbn?`<dt>ISBN</dt><dd>${esc(b.isbn)}</dd>`:''}
         <dt>작가</dt><dd>${tag('author',b.author)}</dd>
         <dt>출판사</dt><dd>${tag('publisher',b.publisher)}</dd>
         <dt>문학구분</dt><dd>${tag('genre',b.genre)}</dd>
         <dt>국가구분</dt><dd>${tag('country',b.country)}</dd>
-        <dt>주제분류</dt><dd>${b.topics.length?b.topics.map(v=>tag('topics',v)).join(''):'-'}</dd>
-        <dt>키워드</dt><dd>${b.keywords.length?b.keywords.map(v=>tag('keywords','#'+v).replace(`'#${esc(v)}'`,`'${esc(v)}'`)).join(''):'-'}</dd>
+        <dt>주제분류</dt><dd>${(b.topics||[]).length?b.topics.map(v=>tag('topics',v)).join(''):'-'}</dd>
+        <dt>키워드</dt><dd>${(b.keywords||[]).length?b.keywords.map(v=>tag('keywords','#'+v).replace(`'#${esc(v)}'`,`'${esc(v)}'`)).join(''):'-'}</dd>
         <dt>상태</dt><dd><span class="dot ${b.read?'on':''}" style="vertical-align:middle;cursor:pointer" onclick="toggleRead('${b.id}')"></span>
           ${b.read?'읽음':'읽지 않음'} · ${esc(b.owned)}</dd>
       </dl>
       ${b.hasPdf?`<button class="btn" onclick="viewPdf('${b.id}')">📄 본문보기 (PDF)</button>`:''}
-      ${b.preview?`<button class="btn ${b.hasPdf?'line':''}" onclick="window.open('${esc(b.preview)}','_blank')">🔗 ${b.hasPdf?'미리보기':'본문보기 (미리보기)'}</button>`:''}
-      ${!b.hasPdf&&!b.preview?'<p class="hint" style="margin-bottom:10px">등록된 본문이나 미리보기가 없습니다.</p>':''}
+      ${previewUrl?`<button class="btn ${b.hasPdf?'line':''}" onclick="openExt('${esc(b.id)}','preview')">🔗 ${b.hasPdf?'미리보기':'본문보기 (미리보기)'}</button>`:''}
+      ${storeUrl?`<button class="btn line" onclick="openExt('${esc(b.id)}','storeUrl')">🛒 ${isYes24?'YES24 도서 페이지':'온라인 서점 페이지'}</button>`:''}
+      ${!b.hasPdf&&!previewUrl&&!storeUrl?'<p class="hint" style="margin-bottom:10px">등록된 본문이나 미리보기가 없습니다.</p>':''}
+      ${isYes24?'<p class="hint" style="margin-bottom:10px">도서 정보 일부 제공: YES24</p>':''}
       <br><button class="btn line" onclick="openEdit('${b.id}')">✏️ 책 정보 편집</button>
       <button class="btn danger" onclick="removeBook('${b.id}')">삭제</button>
     </div></div>`;
   go('detail');
+}
+function openExt(id,field){
+  const b=find(id);
+  const url=b?safeUrl(b[field]):'';
+  if(!url)return;
+  window.open(url,'_blank','noopener,noreferrer');
 }
 
 /* 저장한 PDF를 새 탭에서 열기 */
@@ -407,17 +475,145 @@ function buildFormOpts(){
     `<label><input type="${type}" name="${name}" value="${v}"> ${v}</label>`).join('');
   opt('o_genre','radio','genre',GENRES); opt('o_country','radio','country',COUNTRIES); opt('o_topic','checkbox','topic',TOPICS);
 }
+/* ===== 도서 정보 자동 검색 (국립중앙도서관 + YES24 via Google Apps Script) ===== */
+let autoSearchResults=[];
+let autoSearchLastAt=0;
+const AUTO_SEARCH_COOLDOWN_MS=1500;
+function resetAutoSearch(){
+  autoSearchResults=[];
+  $('as_query').value='';
+  $('as_status').textContent='';
+  $('as_status').className='as-status';
+  $('as_results').innerHTML='';
+  $('as_btn').disabled=false;
+  $('as_btn').textContent='검색';
+}
+async function runAutoSearch(){
+  const mode=$('as_mode').value;
+  const query=$('as_query').value.trim();
+  const status=$('as_status');
+  const results=$('as_results');
+  if(!query){status.className='as-status err';status.textContent=mode==='isbn'?'ISBN 번호를 입력해 주세요.':'책 제목을 입력해 주세요.';return;}
+  if(mode==='isbn'&&cleanIsbn(query).length<8){status.className='as-status err';status.textContent='올바른 ISBN(10자리 또는 13자리)을 입력해 주세요.';return;}
+  const now=Date.now();
+  if(now-autoSearchLastAt<AUTO_SEARCH_COOLDOWN_MS){status.className='as-status';status.textContent='잠시 후 다시 검색해 주세요.';return;}
+  if(typeof window.searchBooksViaGas!=='function'){status.className='as-status err';status.textContent='자동 검색 모듈이 아직 준비되지 않았습니다. 직접 입력해 주세요.';return;}
+  autoSearchLastAt=now;
+  $('as_btn').disabled=true; $('as_btn').textContent='검색 중...';
+  status.className='as-status'; status.textContent='국립중앙도서관과 YES24에서 도서 정보를 찾는 중입니다...';
+  results.innerHTML='';
+  try{
+    const res=await window.searchBooksViaGas({mode,query});
+    const items=Array.isArray(res?.items)?res.items:[];
+    const warnings=Array.isArray(res?.warnings)?res.warnings:[];
+    autoSearchResults=items;
+    if(!items.length){
+      status.className='as-status';
+      status.textContent=(warnings.length?warnings.join(' ')+' ':'')+'검색 결과가 없습니다. 검색어를 바꾸거나 아래에 직접 입력해 주세요.';
+      return;
+    }
+    const cacheNote=res?.cached?' · 캐시 결과':'';
+    status.textContent=`${items.length}건을 찾았습니다${cacheNote}. 도서를 선택하면 아래 입력란이 자동으로 채워집니다.`+(warnings.length?` (${warnings.join(' ')})`:'');
+    results.innerHTML=items.map((item,i)=>{
+      const coverUrl=safeUrl(item.cover);
+      return `<div class="as-item" onclick="applyAutoBook(${i})">
+        ${coverUrl?`<img class="as-thumb" src="${esc(coverUrl)}" alt="${esc(item.title)}" onerror="this.style.display='none'">`:`<div class="as-thumb"></div>`}
+        <div class="as-info">
+          <strong>${esc(item.title||'(제목 없음)')}</strong>
+          <div class="as-meta">${esc([item.author,item.publisher,item.isbn?`ISBN ${item.isbn}`:''].filter(Boolean).join(' · '))}</div>
+          <div>${(item.sources||[]).map(s=>`<span class="as-src">${esc(s)}</span>`).join('')}</div>
+        </div>
+      </div>`;
+    }).join('');
+  }catch(err){
+    console.error('Auto search error:',err);
+    status.className='as-status err';
+    status.textContent=err?.message||'도서 자동 검색에 실패했습니다. 잠시 후 다시 시도하거나 아래에 직접 입력해 주세요.';
+  }finally{
+    $('as_btn').disabled=false; $('as_btn').textContent='검색';
+  }
+}
+/* 주제 분류에 선택된 단어(및 하위 토큰)와 중복되는 키워드 제거 */
+function excludeTopicKeywords(keywords,topics){
+  const excluded=new Set();
+  (topics||[]).forEach(tp=>{
+    excluded.add(norm(tp).toLowerCase());
+    tp.split(/[·/\s]+/).forEach(p=>{const n=norm(p).toLowerCase();if(n)excluded.add(n);});
+  });
+  const seen=new Set();
+  return (keywords||[]).map(k=>String(k||'').trim()).filter(k=>{
+    const n=norm(k).toLowerCase();
+    if(!n||excluded.has(n)||seen.has(n))return false;
+    seen.add(n);
+    return true;
+  });
+}
+async function applyAutoBook(index){
+  const item=autoSearchResults[index];
+  if(!item)return;
+  let merged={...item};
+  // 제목 검색 결과 선택 시 책 소개가 비어 있고 ISBN이 있으면 YES24 상세정보 1회 보완 조회
+  if(merged.needsDetail&&(merged.isbn13||merged.isbn)&&typeof window.searchBooksViaGas==='function'){
+    $('as_status').className='as-status';
+    $('as_status').textContent='YES24 상세 책 소개와 키워드를 불러오는 중입니다...';
+    try{
+      const detailRes=await window.searchBooksViaGas({mode:'detail',query:merged.isbn13||merged.isbn});
+      const detail=detailRes?.items?.[0];
+      if(detail){
+        if(!merged.desc&&detail.desc)merged.desc=detail.desc;
+        if(!merged.cover&&detail.cover)merged.cover=detail.cover;
+        if(!merged.storeUrl&&detail.storeUrl)merged.storeUrl=detail.storeUrl;
+        // 실제 미리보기 URL이 제공될 때만 채움 (storeUrl로 대체 금지)
+        if(!merged.preview&&detail.preview)merged.preview=detail.preview;
+        if(detail.topics?.length){
+          merged.topics=[...new Set([...(merged.topics||[]),...detail.topics])];
+        }
+        // 상세 소개 기반 키워드가 있으면 보완 키워드를 우선 반영
+        if(detail.keywords?.length){
+          merged.keywords=[...new Set([...(merged.keywords||[]),...detail.keywords])];
+        }
+      }
+    }catch(err){
+      console.warn('Detail fetch skipped:',err);
+    }
+  }
+  const setRadio=(n,v)=>{if(!v)return;document.querySelectorAll(`[name=${n}]`).forEach(i=>i.checked=i.value===v);};
+  const setChecks=(n,arr)=>{if(!Array.isArray(arr)||!arr.length)return;document.querySelectorAll(`[name=${n}]`).forEach(i=>i.checked=arr.includes(i.value));};
+  if(merged.isbn)$('f_isbn').value=cleanIsbn(merged.isbn);
+  if(merged.title)$('f_title').value=merged.title;
+  if(merged.desc)$('f_desc').value=merged.desc;
+  if(merged.author)$('f_author').value=merged.author;
+  if(merged.publisher)$('f_pub').value=merged.publisher;
+  if(merged.cover)$('f_cover').value=safeUrl(merged.cover);
+  if(merged.storeUrl)$('f_store').value=safeUrl(merged.storeUrl);
+  // 실제 미리보기 URL이 있을 때만 입력 (YES24 상품 상세 URL을 preview에 복사하지 않음)
+  const realPreview=safeUrl(merged.preview);
+  if(realPreview)$('f_preview').value=realPreview;
+  if(merged.genre)setRadio('genre',merged.genre);
+  if(merged.country)setRadio('country',merged.country);
+  if(merged.topics?.length)setChecks('topic',merged.topics);
+  const selectedTopics=[...document.querySelectorAll('[name=topic]:checked')].map(i=>i.value);
+  const cleanKeywords=excludeTopicKeywords(merged.keywords,selectedTopics);
+  if(cleanKeywords.length)$('f_kw').value=cleanKeywords.join(', ');
+  const previewNote=realPreview?'':' · 미리보기 URL은 API에서 제공되지 않아 비워 두었습니다.';
+  $('as_status').className='as-status';
+  $('as_status').textContent=`"${merged.title}" 정보가 아래 폼에 채워졌습니다. 두 URL과 키워드를 확인·수정한 뒤 저장해 주세요.${previewNote} (자동 저장되지 않음)`;
+  $('f_title').scrollIntoView({behavior:'smooth',block:'center'});
+}
+
 function openAdd(){
-  editingId=null; $('bookForm').reset();
+  editingId=null; $('bookForm').reset(); resetAutoSearch();
   $('formTitle').textContent='새책 추가하기'; $('submitBtn').textContent='추가하기';
   $('cancelBtn').style.display='none'; $('pdfHint').textContent=''; $('bulkBox').style.display='block'; go('add');
 }
 function openEdit(id){
-  const b=find(id); editingId=id; $('bookForm').reset();
+  const b=find(id); editingId=id; $('bookForm').reset(); resetAutoSearch();
+  $('f_isbn').value=b.isbn||'';
   $('f_title').value=b.title; $('f_desc').value=b.desc; $('f_author').value=b.author; $('f_pub').value=b.publisher;
-  $('f_kw').value=b.keywords.join(', '); $('f_cover').value=b.cover; $('f_preview').value=b.preview;
+  $('f_kw').value=(b.keywords||[]).join(', '); $('f_cover').value=b.cover||'';
+  $('f_store').value=b.storeUrl||''; $('f_preview').value=b.preview||'';
   const set=(n,v)=>document.querySelectorAll(`[name=${n}]`).forEach(i=>i.checked=Array.isArray(v)?v.includes(i.value):i.value===v);
-  set('owned',b.owned); set('read',b.read?'1':'0'); set('genre',b.genre); set('country',b.country); set('topic',b.topics);
+  set('owned',b.owned); set('read',b.read?'1':'0'); set('genre',b.genre); set('country',b.country); set('topic',b.topics||[]);
   $('pdfHint').textContent=b.hasPdf?'✅ PDF가 등록되어 있어요. 새 파일을 고르면 바뀝니다.':'';
   $('formTitle').textContent='책 정보 편집'; $('submitBtn').textContent='저장하기';
   $('cancelBtn').style.display='inline-block'; $('bulkBox').style.display='none'; go('add');
@@ -428,12 +624,15 @@ async function saveBook(e){
   const old=editingId?find(editingId):null;
   const b={
     id:editingId||'b'+Date.now(),
+    isbn:cleanIsbn($('f_isbn').value),
     title:$('f_title').value.trim(), desc:$('f_desc').value.trim(),
     author:$('f_author').value.trim(), publisher:$('f_pub').value.trim(),
     owned:val('owned'), read:val('read')==='1', genre:val('genre'), country:val('country'),
     topics:[...document.querySelectorAll('[name=topic]:checked')].map(i=>i.value),
     keywords:$('f_kw').value.split(',').map(s=>s.trim()).filter(Boolean),
-    cover:$('f_cover').value.trim(), preview:$('f_preview').value.trim(),
+    cover:$('f_cover').value.trim(),
+    storeUrl:$('f_store').value.trim(),
+    preview:$('f_preview').value.trim(),
     hasPdf:old?old.hasPdf:false
   };
   const file=$('f_pdf').files[0];
@@ -450,7 +649,7 @@ async function removeBook(id){
 }
 
 /* ===== 여러 권 한번에 추가 ===== */
-const COLS=['책 제목','책 소개','작가','출판사','소장 여부','독서 여부','문학 구분','국가 구분','주제 분류','키워드','표지 이미지 URL','미리보기 URL'];
+const COLS=['책 제목','책 소개','작가','출판사','소장 여부','독서 여부','문학 구분','국가 구분','주제 분류','키워드','표지 이미지 URL','미리보기 URL','ISBN'];
 let bulkRows=[];   // 미리보기로 확인한 책 목록
 
 /* 표 형태 글자를 줄·칸으로 나누기 (엑셀 붙여넣기=탭, CSV=쉼표, 따옴표 처리 포함) */
@@ -475,33 +674,40 @@ const pick=(s,list)=>norm(s)?list.find(x=>norm(x).startsWith(norm(s)))||'':'';
 const splitList=s=>String(s||'').split(/[\/,;]/).map(x=>x.trim()).filter(Boolean);
 const isYes=s=>/^(소장|읽음|o|y|yes|예|ㅇ|1|v)$/i.test(String(s||'').trim());
 
-/* 한 줄 → 책 정보 하나 */
-function rowToBook(r,i){
+/* 한 줄 → 책 정보 하나 (기존 12열 양식과 신규 13열 ISBN 양식 모두 호환) */
+function rowToBook(r,i,isbnIdx=12){
   const v=k=>(r[k]||'').trim();
   return {
     id:'b'+Date.now()+'_'+i,
+    isbn:isbnIdx>=0?cleanIsbn(v(isbnIdx)):'',
     title:v(0), desc:v(1), author:v(2), publisher:v(3),
     owned:isYes(v(4))?'소장':'미소장',
     read:isYes(v(5)),
     genre:pick(v(6),GENRES), country:pick(v(7),COUNTRIES),
     topics:[...new Set(splitList(v(8)).map(t=>pick(t,TOPICS)).filter(Boolean))],
     keywords:splitList(v(9)),
-    cover:v(10), preview:v(11), hasPdf:false
+    cover:v(10), storeUrl:'', preview:v(11), hasPdf:false
   };
 }
-const isDup=b=>books.some(x=>x.title===b.title&&x.author===b.author);   // 이미 있는 책인지
+const isDup=b=>books.some(x=>(b.isbn&&x.isbn&&cleanIsbn(x.isbn)===cleanIsbn(b.isbn))||(x.title===b.title&&x.author===b.author));   // 이미 있는 책인지
 
 /* 미리보기 표 만들기 */
 function previewBulk(){
   const rows=parseTable($('bulkText').value);
-  if(rows.length&&norm(rows[0][0]).includes('제목'))rows.shift();   // 제목 줄 건너뛰기
-  bulkRows=rows.map(rowToBook).filter(b=>b.title);
+  let isbnIdx=12;   // 기본: 13번째 열(인덱스 12), 기존 12열 양식은 빈 값으로 자동 처리
+  if(rows.length&&norm(rows[0][0]).includes('제목')){
+    const header=rows.shift().map(h=>norm(h).toLowerCase());
+    const foundIsbn=header.findIndex(h=>h.includes('isbn'));
+    isbnIdx=foundIsbn>=0?foundIsbn:-1;
+  }
+  bulkRows=rows.map((r,i)=>rowToBook(r,i,isbnIdx)).filter(b=>b.title);
   if(!bulkRows.length){$('bulkPreview').innerHTML='<p class="hint">읽을 수 있는 책이 없어요. 형식을 확인해 주세요.</p>';return;}
   const n=bulkRows.filter(b=>!isDup(b)).length;
   $('bulkPreview').innerHTML=`<table class="ptable">
-    <tr><th>#</th><th>제목</th><th>작가</th><th>출판사</th><th>구분</th><th>주제</th><th>상태</th></tr>
+    <tr><th>#</th><th>제목</th><th>작가</th><th>출판사</th><th>ISBN</th><th>구분</th><th>주제</th><th>상태</th></tr>
     ${bulkRows.map((b,i)=>`<tr class="${isDup(b)?'dup':''}">
       <td>${i+1}</td><td>${esc(b.title)}</td><td>${esc(b.author)}</td><td>${esc(b.publisher)}</td>
+      <td>${esc(b.isbn||'-')}</td>
       <td>${esc(b.genre)} ${esc(b.country)}</td><td>${esc(b.topics.join(', '))}</td>
       <td>${isDup(b)?'이미 있음':b.owned+' · '+(b.read?'읽음':'안 읽음')}</td></tr>`).join('')}
   </table>
@@ -531,7 +737,7 @@ async function loadBulkFile(input){
 
 /* 입력 양식 CSV 내려받기 */
 function downloadTemplate(){
-  const sample=['어린 왕자','사막에서 만난 어린 왕자 이야기','생텍쥐페리','열린책들','소장','읽음','아동문학','해외문학','판타지·모험/일상','우정/성장','',''];
+  const sample=['어린 왕자','사막에서 만난 어린 왕자 이야기','생텍쥐페리','열린책들','소장','읽음','아동문학','해외문학','판타지·모험/일상','우정/성장','','',''];
   const csv='\uFEFF'+[COLS,sample].map(r=>r.map(v=>`"${v}"`).join(',')).join('\r\n');
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
@@ -549,6 +755,11 @@ buildFilters(); buildFormOpts(); go('home');
     onSnapshot
   } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 
+  // ===== 도서 자동 검색 설정 (Google Apps Script 웹 앱 /exec 주소) =====
+  // /gas/Code.gs 배포 후 발급받은 웹 앱 URL을 아래에 입력하세요. (API 키는 여기에 넣지 마세요!)
+  // 비워 두어도 기존 수동 등록·수정·삭제·CSV 일괄 등록은 정상 작동합니다.
+  const GAS_SEARCH_URL = "https://script.google.com/macros/s/AKfycbzeXL1ToefrwWyzVTKsNAx_KHV3K9AZyygAb56u0G1xwh6JGkn8uUbVkzxGC_7See2o/exec";
+
   // Firebase 콘솔 > 프로젝트 설정 > 내 앱에서 복사한 값으로 바꿔 주세요.
   const firebaseConfig = {
     apiKey: "AIzaSyCSlWrq2Rvtuvg67xeY0gjmyK4rbB4787U",
@@ -562,6 +773,56 @@ buildFilters(); buildFormOpts(); go('home');
   const app = initializeApp(firebaseConfig);
   const db = getFirestore(app);
   const booksRef = collection(db, "books");
+
+  // 도서 자동 검색 (Google Apps Script 무료 중계 서버 경유 — CORS preflight 회피를 위해 text/plain 사용)
+  window.searchBooksViaGas = async ({ mode, query }) => {
+    const endpoint = String(GAS_SEARCH_URL || "").trim();
+    if (!endpoint) {
+      throw new Error("GAS 웹 앱 URL이 아직 설정되지 않았습니다. gas/DEPLOY_GUIDE.md 안내에 따라 배포 후 GAS_SEARCH_URL을 입력해 주세요.");
+    }
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(endpoint);
+    } catch {
+      throw new Error("GAS_SEARCH_URL 형식이 올바르지 않습니다.");
+    }
+    if (parsedUrl.protocol !== "https:") {
+      throw new Error("GAS_SEARCH_URL은 https:// 주소여야 합니다.");
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch(parsedUrl.toString(), {
+        method: "POST",
+        redirect: "follow",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ mode, query }),
+        signal: controller.signal
+      });
+      if (!response.ok) {
+        throw new Error(`검색 서버 응답 오류 (HTTP ${response.status}). 잠시 후 다시 시도하거나 직접 입력해 주세요.`);
+      }
+      const rawText = await response.text();
+      let data;
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        throw new Error("검색 서버 응답을 읽지 못했습니다. 웹 앱 배포 권한이 '모든 사용자'이고 /exec 주소인지 확인해 주세요.");
+      }
+      if (!data || data.ok === false) {
+        throw new Error(data?.error || "도서 자동 검색에 실패했습니다. 직접 입력해 주세요.");
+      }
+      return data;
+    } catch (error) {
+      if (error?.name === "AbortError") {
+        throw new Error("검색 요청 시간이 초과되었습니다. 잠시 후 다시 시도하거나 직접 입력해 주세요.");
+      }
+      throw new Error(error?.message || "도서 검색 서버에 연결할 수 없습니다. 직접 입력해 주세요.");
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   // 책 1권 등록 또는 수정
   window.cloudSaveBook = async (book) => {

@@ -1,0 +1,12 @@
+node_modules/
+functions/node_modules/
+.env
+.env.*
+!.env.example
+.secret.local
+functions/.secret.local
+firebase-debug.log
+firebase-debug.*.log
+.firebase/
+.DS_Store
+backups/
