@@ -126,6 +126,13 @@
   .seg button:hover:not(.on){background:#e9ece4}
   .seg button.on{background:#264e40;color:#fff}
   .seg button:focus-visible{outline:2px solid var(--point2);outline-offset:2px}
+  .frow-topics{flex-direction:column;align-items:stretch;gap:10px}
+  .topics-bar{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .seg-sm button{padding:4px 12px;font-size:13px}
+  .reset-ico{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;border:1px solid var(--line);background:none;color:var(--sub);cursor:pointer;transition:color .15s,border-color .15s,background .15s}
+  .reset-ico:hover{color:var(--point);border-color:var(--point2);background:#f4f5f0}
+  .reset-ico:focus-visible{outline:2px solid var(--point2);outline-offset:2px}
+  .topics-list{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}
 
   /* 작가 + 읽음/소장 한 줄, 표지 오른쪽 끝에 맞춤 */
   .card .row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px}
@@ -386,6 +393,7 @@ function renderHome(){fill('homeGrid',books.filter(b=>b.preview||b.hasPdf),
 let fTab='genre';   // 지금 열려 있는 큰 분류
 let fGenre='';      // '' = 전체, '아동문학', '청소년문학'
 let fCountry='';    // '' = 전체, '국내문학', '해외문학'
+let fTopicMode='or'; // 'or' = 하나라도 포함(기본), 'and' = 모두 포함
 function buildFilters(){
   const tabs=[['문학구분','genre'],['국가구분','country'],['주제분류','topics']];
   const segRow=(group,list,current)=>`<div class="frow" data-g="${group}">`+
@@ -399,8 +407,21 @@ function buildFilters(){
       `<button type="button" data-t="${k}" onclick="setFTab('${k}')">${n}<span class="cnt"></span></button>`).join('')}</div>`+
     segRow('genre',GENRES,fGenre)+
     segRow('country',COUNTRIES,fCountry)+
-    `<div class="frow" data-g="topics">${TOPICS.map(v=>
-      `<label><input type="checkbox" data-k="topics" value="${v}" onchange="renderSearch();setFTab(fTab)"> ${v}</label>`).join('')}</div>`;
+    `<div class="frow frow-topics" data-g="topics">`+
+      `<div class="topics-bar">`+
+        `<div class="seg seg-sm" role="radiogroup" aria-label="주제 검색 방식">`+
+          `<button type="button" role="radio" aria-checked="${fTopicMode==='or'?'true':'false'}" class="${fTopicMode==='or'?'on':''}" data-val="or" onclick="setTopicMode('or')">OR</button>`+
+          `<button type="button" role="radio" aria-checked="${fTopicMode==='and'?'true':'false'}" class="${fTopicMode==='and'?'on':''}" data-val="and" onclick="setTopicMode('and')">AND</button>`+
+        `</div>`+
+        `<button type="button" class="reset-ico" title="주제 선택 초기화" aria-label="주제 선택 초기화" onclick="resetTopics()">`+
+          `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">`+
+            `<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>`+
+          `</svg>`+
+        `</button>`+
+      `</div>`+
+      `<div class="topics-list">${TOPICS.map(v=>
+        `<label><input type="checkbox" data-k="topics" value="${v}" onchange="renderSearch();setFTab(fTab)"> ${v}</label>`).join('')}</div>`+
+    `</div>`;
   setFTab(fTab);
 }
 function setSegFilter(group,val){
@@ -411,6 +432,20 @@ function setSegFilter(group,val){
     btn.classList.toggle('on',on);
     btn.setAttribute('aria-checked',on?'true':'false');
   });
+  setFTab(fTab);
+  renderSearch();
+}
+function setTopicMode(mode){
+  fTopicMode=mode==='and'?'and':'or';
+  document.querySelectorAll('#filters .frow[data-g="topics"] .seg button').forEach(btn=>{
+    const on=btn.dataset.val===fTopicMode;
+    btn.classList.toggle('on',on);
+    btn.setAttribute('aria-checked',on?'true':'false');
+  });
+  renderSearch();
+}
+function resetTopics(){
+  document.querySelectorAll('#filters input[data-k=topics]').forEach(i=>i.checked=false);
   setFTab(fTab);
   renderSearch();
 }
@@ -430,10 +465,13 @@ function renderSearch(){
   const t=[...document.querySelectorAll('#filters input[data-k=topics]:checked')].map(i=>i.value);
   const list=books.filter(b=>{
     const text=[b.title,b.author,b.publisher,b.isbn||'',...(b.keywords||[])].join(' ').toLowerCase();
+    const topicMatch=!t.length||(fTopicMode==='and'
+      ?t.every(x=>(b.topics||[]).includes(x))
+      :t.some(x=>(b.topics||[]).includes(x)));
     return (!q||text.includes(q))
       &&(!fGenre||b.genre===fGenre)
       &&(!fCountry||b.country===fCountry)
-      &&(!t.length||t.some(x=>(b.topics||[]).includes(x)));   // 같은 그룹 안에서는 하나라도 맞으면 표시
+      &&topicMatch;
   });
   fill('searchGrid',list,'조건에 맞는 책이 없어요.');
 }
